@@ -5068,6 +5068,7 @@
             "anyOf": [
               {
                 "enum": [
+                  "position_margin",
                   "notional_over_leverage",
                   "margin_ratio",
                   "used_margin"
@@ -5414,7 +5415,7 @@
                 "gross_notional": "1851.36",
                 "high_leverage_count": 0,
                 "long_notional": "1851.36",
-                "margin_usage_basis": "margin_ratio",
+                "margin_usage_basis": "position_margin",
                 "margin_usage_pct": "45.36",
                 "max_single_instrument_weight_pct": "100",
                 "missing_stop_count": 1,
@@ -6674,6 +6675,7 @@
             "anyOf": [
               {
                 "enum": [
+                  "position_margin",
                   "notional_over_leverage",
                   "margin_ratio",
                   "used_margin"
@@ -10866,7 +10868,7 @@
         "type": "object"
       },
       "PositionCardItem": {
-        "description": "一张持仓卡片需要的全部事实，盈亏、占比与止损距离都由后端算好。",
+        "description": "一张持仓卡片需要的全部事实，盈亏、投入与止损距离都由后端算好。",
         "properties": {
           "asset_class": {
             "title": "Asset Class",
@@ -10877,9 +10879,57 @@
             "title": "Avg Px",
             "type": "string"
           },
+          "be_px": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Be Px"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost"
+          },
           "display_symbol": {
             "title": "Display Symbol",
             "type": "string"
+          },
+          "fee": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee"
+          },
+          "funding_fee": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Funding Fee"
           },
           "inst_id": {
             "title": "Inst Id",
@@ -11001,18 +11051,6 @@
             "title": "Name",
             "type": "string"
           },
-          "notional": {
-            "anyOf": [
-              {
-                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Notional"
-          },
           "pos_id": {
             "title": "Pos Id",
             "type": "string"
@@ -11024,6 +11062,18 @@
             ],
             "title": "Pos Side",
             "type": "string"
+          },
+          "realized_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Pnl"
           },
           "size": {
             "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
@@ -11097,18 +11147,6 @@
               }
             ],
             "title": "Upl Ratio"
-          },
-          "weight_pct": {
-            "anyOf": [
-              {
-                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Weight Pct"
           }
         },
         "required": [
@@ -11128,7 +11166,7 @@
         "type": "object"
       },
       "PositionCardsResponse": {
-        "description": "持仓卡片列表，已按未实现盈亏绝对值降序。\n\n`hidden_dust_count` 是展示层隐藏的尘埃条数；快照里一行都没删，`items` 合计的\n`weight_pct` 因此仍是 100%。",
+        "description": "持仓卡片列表，已按未实现盈亏绝对值降序。\n\n`hidden_dust_count` 是展示层隐藏的尘埃条数；快照里一行都没删。",
         "examples": [
           {
             "as_of": "2026-11-25T13:51:00Z",
@@ -11137,7 +11175,11 @@
               {
                 "asset_class": "equity_perp",
                 "avg_px": "269.34",
+                "be_px": "274.61",
+                "cost": "57.83",
                 "display_symbol": "GOOGL-USDT",
+                "fee": "-1.41",
+                "funding_fee": "-4.29",
                 "inst_id": "GOOGL-USDT-SWAP",
                 "inst_type": "SWAP",
                 "lever": "10",
@@ -11148,9 +11190,9 @@
                 "mark_px_stale": false,
                 "mgn_mode": "isolated",
                 "name": "Alphabet",
-                "notional": "578.32",
                 "pos_id": "GOOGL-USDT-SWAP:long",
                 "pos_side": "long",
+                "realized_pnl": "48.47",
                 "size": "2.09",
                 "stop_status": "none",
                 "stop_supported": true,
@@ -11165,8 +11207,7 @@
                     "value": "15.40"
                   }
                 ],
-                "upl_ratio": "0.0274",
-                "weight_pct": "79.12"
+                "upl_ratio": "0.0274"
               }
             ],
             "status": "ok"
@@ -12148,7 +12189,7 @@
               "currency": "USDT",
               "gross_notional": "4393.20",
               "long_notional": "3412.80",
-              "margin_usage_basis": "notional_over_leverage",
+              "margin_usage_basis": "position_margin",
               "margin_usage_pct": "45.36",
               "max_single_instrument_weight_pct": "42.14",
               "net_notional": "2432.40",

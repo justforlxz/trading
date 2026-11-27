@@ -97,7 +97,12 @@ def _seed_atr(inst_id: str, *, price: str, atr: str, count: int, source: str = "
     )
 
 
-def _sync_exchange_position(fake_okx_server: FakeOkxServer, api: TestClient) -> None:
+def _sync_exchange_position(
+    fake_okx_server: FakeOkxServer,
+    api: TestClient,
+    *,
+    notional_usd: str = "",
+) -> None:
     book = fake_okx_server.store.book
     book.set_account(
         equity="1248.60",
@@ -119,6 +124,7 @@ def _sync_exchange_position(fake_okx_server: FakeOkxServer, api: TestClient) -> 
         lever="3",
         liq_px="151.20",
         margin="604.80",
+        notional_usd=notional_usd,
     )
     synced = api.post("/api/account/sync")
     assert synced.status_code == 200, synced.text
@@ -139,11 +145,10 @@ def test_exchange_position_exposure_matches_hand_calculation(
     assert D(body["summary"]["short_notional"]) == D("0")
     assert D(body["summary"]["net_notional"]) == D("1851.36")
     assert D(body["summary"]["gross_notional"]) == D("1851.36")
-    # 保证金占用只有一种口径：`Σ(名义 ÷ 杠杆) ÷ 权益`（不读 OKX 的 `used_margin`）。
-    assert D(body["summary"]["margin_usage_pct"]) == _q12(
-        D("1851.36") / D("3") / D("1248.60") * D("100")
-    )
-    assert body["summary"]["margin_usage_basis"] == "notional_over_leverage"
+    # 保证金占用只有一种口径：`Σ 各持仓上游 margin ÷ 权益`（不读账户级 `used_margin`）。
+    # 这条持仓的上游 `margin` 是 604.80，不是名义 ÷ 杠杆 = 617.12。
+    assert D(body["summary"]["margin_usage_pct"]) == _q12(D("604.80") / D("1248.60") * D("100"))
+    assert body["summary"]["margin_usage_basis"] == "position_margin"
     assert body["summary"]["risk_level"] == "medium"
 
     position = body["positions"][0]
@@ -196,6 +201,24 @@ def test_exchange_position_exposure_matches_hand_calculation(
     assert D(rule["threshold"]) == D("1")
     assert rule["level"] == "warning"
     assert after["summary"]["risk_level"] == "medium"
+
+
+def test_exposure_notional_prefers_the_upstream_notional_usd(
+    api: TestClient,
+    fake_okx_server: FakeOkxServer,
+) -> None:
+    """AC10：风险页的名义敞口也取上游 `notionalUsd`，与账户卡同一个数。
+
+    本地折算 `8 × 231.42 = 1851.36`，上游给 1600.37：同一页两种口径就会互相矛盾。
+    """
+
+    _sync_exchange_position(fake_okx_server, api, notional_usd="1600.37")
+
+    body = api.get("/api/risk/exposure").json()
+
+    assert D(body["summary"]["gross_notional"]) == D("1600.37")
+    assert D(body["positions"][0]["notional"]) == D("1600.37")
+    assert D(body["sectors"][0]["notional"]) == D("1600.37")
 
 
 def test_manual_position_is_included_with_source_and_local_stop(api: TestClient) -> None:

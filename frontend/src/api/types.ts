@@ -3744,7 +3744,7 @@ export interface components {
             /** Long Notional */
             long_notional: string;
             /** Margin Usage Basis */
-            margin_usage_basis?: ("notional_over_leverage" | "margin_ratio" | "used_margin") | null;
+            margin_usage_basis?: ("position_margin" | "notional_over_leverage" | "margin_ratio" | "used_margin") | null;
             /** Margin Usage Pct */
             margin_usage_pct?: string | null;
             /** Max Single Instrument Weight Pct */
@@ -3918,7 +3918,7 @@ export interface components {
          *           "gross_notional": "1851.36",
          *           "high_leverage_count": 0,
          *           "long_notional": "1851.36",
-         *           "margin_usage_basis": "margin_ratio",
+         *           "margin_usage_basis": "position_margin",
          *           "margin_usage_pct": "45.36",
          *           "max_single_instrument_weight_pct": "100",
          *           "missing_stop_count": 1,
@@ -4393,7 +4393,7 @@ export interface components {
             /** Long Notional */
             long_notional: string;
             /** Margin Usage Basis */
-            margin_usage_basis?: ("notional_over_leverage" | "margin_ratio" | "used_margin") | null;
+            margin_usage_basis?: ("position_margin" | "notional_over_leverage" | "margin_ratio" | "used_margin") | null;
             /** Margin Usage Pct */
             margin_usage_pct?: string | null;
             /** Max Single Instrument Weight Pct */
@@ -6366,15 +6366,23 @@ export interface components {
         };
         /**
          * PositionCardItem
-         * @description 一张持仓卡片需要的全部事实，盈亏、占比与止损距离都由后端算好。
+         * @description 一张持仓卡片需要的全部事实，盈亏、投入与止损距离都由后端算好。
          */
         PositionCardItem: {
             /** Asset Class */
             asset_class: string;
             /** Avg Px */
             avg_px: string;
+            /** Be Px */
+            be_px?: string | null;
+            /** Cost */
+            cost?: string | null;
             /** Display Symbol */
             display_symbol: string;
+            /** Fee */
+            fee?: string | null;
+            /** Funding Fee */
+            funding_fee?: string | null;
             /** Inst Id */
             inst_id: string;
             /** Inst Type */
@@ -6402,8 +6410,6 @@ export interface components {
             mgn_mode?: string | null;
             /** Name */
             name: string;
-            /** Notional */
-            notional?: string | null;
             /** Pos Id */
             pos_id: string;
             /**
@@ -6411,6 +6417,8 @@ export interface components {
              * @enum {string}
              */
             pos_side: "long" | "short";
+            /** Realized Pnl */
+            realized_pnl?: string | null;
             /** Size */
             size: string;
             /** Stop Distance Pct */
@@ -6430,15 +6438,12 @@ export interface components {
             upl_curve: components["schemas"]["CurvePointItem"][];
             /** Upl Ratio */
             upl_ratio?: string | null;
-            /** Weight Pct */
-            weight_pct?: string | null;
         };
         /**
          * PositionCardsResponse
          * @description 持仓卡片列表，已按未实现盈亏绝对值降序。
          *
-         *     `hidden_dust_count` 是展示层隐藏的尘埃条数；快照里一行都没删，`items` 合计的
-         *     `weight_pct` 因此仍是 100%。
+         *     `hidden_dust_count` 是展示层隐藏的尘埃条数；快照里一行都没删。
          * @example {
          *       "as_of": "2026-11-25T13:51:00Z",
          *       "hidden_dust_count": 0,
@@ -6446,7 +6451,11 @@ export interface components {
          *         {
          *           "asset_class": "equity_perp",
          *           "avg_px": "269.34",
+         *           "be_px": "274.61",
+         *           "cost": "57.83",
          *           "display_symbol": "GOOGL-USDT",
+         *           "fee": "-1.41",
+         *           "funding_fee": "-4.29",
          *           "inst_id": "GOOGL-USDT-SWAP",
          *           "inst_type": "SWAP",
          *           "lever": "10",
@@ -6457,9 +6466,9 @@ export interface components {
          *           "mark_px_stale": false,
          *           "mgn_mode": "isolated",
          *           "name": "Alphabet",
-         *           "notional": "578.32",
          *           "pos_id": "GOOGL-USDT-SWAP:long",
          *           "pos_side": "long",
+         *           "realized_pnl": "48.47",
          *           "size": "2.09",
          *           "stop_status": "none",
          *           "stop_supported": true,
@@ -6474,8 +6483,7 @@ export interface components {
          *               "value": "15.40"
          *             }
          *           ],
-         *           "upl_ratio": "0.0274",
-         *           "weight_pct": "79.12"
+         *           "upl_ratio": "0.0274"
          *         }
          *       ],
          *       "status": "ok"
@@ -6905,7 +6913,7 @@ export interface components {
          *         "currency": "USDT",
          *         "gross_notional": "4393.20",
          *         "long_notional": "3412.80",
-         *         "margin_usage_basis": "notional_over_leverage",
+         *         "margin_usage_basis": "position_margin",
          *         "margin_usage_pct": "45.36",
          *         "max_single_instrument_weight_pct": "42.14",
          *         "net_notional": "2432.40",

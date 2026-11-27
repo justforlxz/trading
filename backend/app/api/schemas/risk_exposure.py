@@ -105,7 +105,7 @@ class RiskExposureResponse(BaseModel):
                         "net_notional": "2432.40",
                         "gross_notional": "4393.20",
                         "margin_usage_pct": "45.36",
-                        "margin_usage_basis": "notional_over_leverage",
+                        "margin_usage_basis": "position_margin",
                         "max_single_instrument_weight_pct": "42.14",
                         "risk_level": "low",
                         "currency": "USDT",

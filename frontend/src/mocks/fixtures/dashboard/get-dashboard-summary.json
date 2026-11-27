@@ -105,7 +105,7 @@
       "gross_notional": "1851.36",
       "high_leverage_count": 0,
       "long_notional": "1851.36",
-      "margin_usage_basis": "margin_ratio",
+      "margin_usage_basis": "position_margin",
       "margin_usage_pct": "45.36",
       "max_single_instrument_weight_pct": "100",
       "missing_stop_count": 1,

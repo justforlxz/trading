@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildRiskConfigPayload,
   hasRiskConfigInput,
+  marginUsageBasisLabel,
   measureText,
   notionalText,
   percentText,
@@ -31,6 +32,12 @@ describe("风险与敞口展示文案", () => {
     expect(notionalText("3412.80", "USDT")).toBe("3412.80 USDT");
     expect(measureText("3.8", "ATR")).toBe("3.8 ATR");
     expect(textOrUnavailable("210.00")).toBe("210.00");
+  });
+
+  it("保证金占用口径写明算法，未知口径不猜", () => {
+    expect(marginUsageBasisLabel("position_margin")).toBe("Σ 持仓保证金 ÷ 权益");
+    expect(marginUsageBasisLabel("notional_over_leverage")).toBe("Σ（名义 ÷ 杠杆）÷ 权益");
+    expect(marginUsageBasisLabel(null)).toBe("未提供");
   });
 
   it("风险等级与规则级别只认后端枚举，未知值写不可用", () => {

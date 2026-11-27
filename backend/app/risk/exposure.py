@@ -106,6 +106,8 @@ class PositionRiskInput:
     #: 止损三态（`confirmed` / `none` / `unavailable`）。`None` 表示来源没有这个概念
     #: （手动持仓：用户填了就是有，没填就是没有），此时按 `stop_px` 是否为 `None` 判。
     stop_status: str | None = None
+    #: 交易所算好的名义价值（`notionalUsd`）；有它就不要再按 `数量 × 标记价` 算。
+    notional_usd: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,8 +170,15 @@ class RiskExposure:
 
 
 def notional_value(position: PositionRiskInput) -> Decimal | None:
-    """按标的类别与合约规格计算名义价值；缺一项必需输入就返回 `None`。"""
+    """一条持仓的名义价值：交易所给了 `notionalUsd` 就直接用，否则按规格折算。
 
+    上游的 `notionalUsd` 与本地 `数量 × 标记价 × 合约面值` 并不总是相等（实测
+    1600.37 vs 1600.29）。同一页上的名义敞口与风险敞口必须同源，所以这里优先用上游
+    字段；手动持仓没有上游值，仍然按基础数量折算。
+    """
+
+    if position.notional_usd is not None:
+        return position.notional_usd
     if position.inst_type is None or position.mark_px is None:
         return None
     # 手动持仓账本按基础数量记账（`price * quantity`），不是合约张数；再乘

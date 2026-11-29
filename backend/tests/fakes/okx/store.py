@@ -148,7 +148,10 @@ class OkxStore:
             return [list(item) for item in reversed(earlier[-limit:])]
         if after is None:
             return self.candles(inst_id, bar, limit)
-        newest = align_open_time(after, bar) - bar_seconds(bar)
+        # 与真实上游同一口径：返回「开盘时刻严格早于 after」的最新一根。`after` 正好
+        # 落在某根的开盘时刻时要从上一根起算，落在两根之间时则包含它所在的那一根
+        # ——少减这一秒会少给一整根，回填就会永远差最后一格。
+        newest = align_open_time(after - 1, bar)
         return make_candle_rows(
             inst_id,
             bar,

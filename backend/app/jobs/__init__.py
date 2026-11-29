@@ -9,9 +9,11 @@
   标的序列；
 - `sweep`：标的 × 参数组合 × 三段区间展开成任务，交给队列跑完并装回扫描行；
 - `on_demand`：用户进入某个标的时才同步对应周期，按「标的 + 周期」去重并限制并发；
-- `candle_refresh`：有持仓与自选的标的哪个周期过期了就补一次，挂在已有的调度轮次里。
+- `candle_refresh`：有持仓与自选的标的哪个周期过期了就补一次，挂在已有的调度轮次里；
+- `backfill`：按「标的 + 区间 + 周期」补齐 K 线缺口，接口只受理，进度在内存里查。
 """
 
+from app.jobs.backfill import BackfillJobView, BackfillQueue
 from app.jobs.candle_refresh import (
     MAX_REFRESH_DAYS,
     SETTLE_GRACE,
@@ -66,6 +68,8 @@ __all__ = [
     "SYNC_DATASETS",
     "WATCHLIST_BAR",
     "WATCHLIST_DAYS",
+    "BackfillJobView",
+    "BackfillQueue",
     "MarketDataScheduler",
     "OnDemandSyncScheduler",
     "QueueOutcome",

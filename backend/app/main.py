@@ -39,6 +39,7 @@ from app.events import (
 from app.exchange import OrderSubmission  # noqa: F401
 from app.instrument import Instrument  # noqa: F401
 from app.jobs import (
+    BackfillQueue,
     OnDemandSyncScheduler,
     start_equity_snapshot_scheduler,
     start_market_data_scheduler,
@@ -91,6 +92,7 @@ async def lifespan(_app: FastAPI) -> Iterator[None]:
             yield
         finally:
             _app.state.on_demand_sync.shutdown()
+            _app.state.backfill_queue.shutdown()
         return
 
     init_db()
@@ -177,13 +179,19 @@ async def lifespan(_app: FastAPI) -> Iterator[None]:
         scheduler.join(timeout=5.0)
         market_data.shutdown()
         _app.state.on_demand_sync.shutdown()
+        _app.state.backfill_queue.shutdown()
         await hub.stop()
 
 
-def create_app(*, on_demand_sync: OnDemandSyncScheduler | None = None) -> FastAPI:
+def create_app(
+    *,
+    on_demand_sync: OnDemandSyncScheduler | None = None,
+    backfill_queue: BackfillQueue | None = None,
+) -> FastAPI:
     """构造应用实例：测试与生产共用同一装配路径。
 
-    `on_demand_sync` 只供测试注入可控的同步调度器；生产路径按配置创建真实队列。
+    `on_demand_sync` 与 `backfill_queue` 只供测试注入可控的执行方；生产路径按配置
+    创建真实队列（真实上游 + 守护线程）。
     """
 
     settings = get_settings()
@@ -205,6 +213,7 @@ def create_app(*, on_demand_sync: OnDemandSyncScheduler | None = None) -> FastAP
     app.state.on_demand_sync = on_demand_sync or OnDemandSyncScheduler(
         max_concurrency=settings.on_demand_sync_max_concurrency
     )
+    app.state.backfill_queue = backfill_queue or BackfillQueue()
     include_routers(app)
     return app
 

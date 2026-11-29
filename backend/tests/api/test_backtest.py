@@ -18,15 +18,15 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.api.mapping import decimal_str
 from app.api.schemas.common import DECIMAL_PATTERN
-from app.backtest import BacktestTradeRow
+from app.backtest import BacktestEquityRow, BacktestRunRow, BacktestTradeRow
 from app.core import Bar, Timeframe
 from app.db import session_scope
 from app.instrument import sync_instruments
-from app.market import upsert_candles
+from app.market import Candle, upsert_candles
 from app.strategy import StrategyLinkedBacktestRow, create_version, get_version_by_id
 from tests.factories.instruments import make_ref
 from tests.factories.strategies import make_strategy
@@ -742,3 +742,173 @@ def test_decimal_strings_fit_the_contract_precision() -> None:
 
     assert re.fullmatch(DECIMAL_PATTERN, text)
     assert text == "34.839447491575"
+
+
+def test_repeating_the_same_request_returns_the_same_run(
+    client: TestClient, version_id: str
+) -> None:
+    """同一份配置提交两次：回到同一条运行，不重算、不新写一条。"""
+
+    first = run_single(client, version_id)
+    second = run_single(client, version_id)
+
+    assert second["run_id"] == first["run_id"]
+    assert second["metrics"] == first["metrics"]
+    assert second["created_at"] == first["created_at"]
+    assert second["finished_at"] == first["finished_at"]
+
+    with session_scope() as session:
+        result_hash = session.get(BacktestRunRow, first["run_id"]).result_hash
+        same = session.scalars(
+            select(BacktestRunRow.run_id).where(BacktestRunRow.result_hash == result_hash)
+        ).all()
+        trade_rows = session.scalar(
+            select(func.count())
+            .select_from(BacktestTradeRow)
+            .where(BacktestTradeRow.run_id == first["run_id"])
+        )
+    assert list(same) == [first["run_id"]], "同一份配置在库里只该有一条运行"
+    assert trade_rows == len(client.get(f"/api/backtests/{first['run_id']}").json()["trades"])
+
+
+def test_equity_covers_every_saved_candle(client: TestClient, version_id: str) -> None:
+    """权益序列逐根 K 线一个点：长度等于窗口内落库的 K 线根数。"""
+
+    summary = run_single(client, version_id)
+    detail = client.get(f"/api/backtests/{summary['run_id']}").json()
+    curve = client.get(f"/api/backtests/{summary['run_id']}/equity").json()["points"]
+
+    with session_scope() as session:
+        candles = session.scalar(
+            select(func.count())
+            .select_from(Candle)
+            .where(Candle.symbol == "BTC-USDT", Candle.bar == "1d", Candle.source == SOURCE)
+        )
+        equity_rows = session.scalar(
+            select(func.count())
+            .select_from(BacktestEquityRow)
+            .where(BacktestEquityRow.run_id == summary["run_id"])
+        )
+
+    assert equity_rows == candles == len(CLOSES["BTC-USDT"])
+    assert len(detail["equity_curve"]) == equity_rows
+    assert len(curve) == equity_rows
+
+
+def test_missing_candles_detail_names_window_count_and_earliest_bar(
+    client: TestClient,
+) -> None:
+    """缺数据不是空结果：说清哪个标的、缺多少根、库里有没有、先去回填。"""
+
+    sync_instruments(
+        [
+            make_ref(inst_id="BTC-USDT", base_ccy="BTC", inst_category="1"),
+            make_ref(inst_id="ETH-USDT", base_ccy="ETH", inst_category="1"),
+        ]
+    )
+    closes = CLOSES["BTC-USDT"]
+    opens = [AS_OF - DAY * (len(closes) - 1 - index) for index in range(len(closes))]
+    upsert_candles(
+        [
+            Bar(
+                inst_id="BTC-USDT",
+                timeframe=Timeframe.parse("1d"),
+                open_time=open_time,
+                open=Decimal(close),
+                high=Decimal(close),
+                low=Decimal(close),
+                close=Decimal(close),
+                volume=Decimal("10"),
+                confirm=True,
+                source=SOURCE,
+            )
+            for open_time, close in zip(opens, closes, strict=True)
+        ]
+    )
+    strategy = make_strategy(
+        name="BTC/ETH 相对价值",
+        category="relative_value",
+        direction="long_short",
+        params=PAIR_PARAMS,
+        inst_ids=INSTRUMENTS,
+    )
+    response = client.post(
+        "/api/backtests",
+        json=payload(
+            strategy.current_version_id,
+            targets={"mode": "list", "inst_ids": ["BTC-USDT", "ETH-USDT"]},
+        ),
+    )
+
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert "ETH-USDT" in detail
+    assert "2026-11-05 ~ 2026-11-10" in detail
+    assert "缺 6 根" in detail
+    assert "库里没有该标的的 1d okx_spot K 线" in detail
+    assert "POST /api/backtests/candle-backfills" in detail
+
+
+def test_legacy_okx_source_points_at_the_stored_source(client: TestClient) -> None:
+    """`okx` 是不区分形态的旧来源，库里没有这种行：必须指出该改成哪个来源。
+
+    读取用原始 `data_source`（`okx`），而缺数据说明若按标的类别解析成 `okx_spot` 去统计，
+    就会写出「缺 0 根 / 窗口内没有缺口 / 请先回填」——一句话里自相矛盾，而且照做也无效
+    （回填只会写 `okx_spot` / `okx_swap`，这次读取用的还是 `okx`）。
+    """
+
+    sync_instruments(
+        [
+            make_ref(inst_id="BTC-USDT", base_ccy="BTC", inst_category="1"),
+            make_ref(inst_id="ETH-USDT", base_ccy="ETH", inst_category="1"),
+        ]
+    )
+    # BTC 带 `okx` 行，让策略回放能跑通；ETH 只有 `okx_spot` 行，本次请求读不到。
+    # 行情对齐到日线网格（16:00Z），这样按 `okx_spot` 统计时「一根不缺」——修复前
+    # 就会写出「缺 0 根 … 请先回填」这句自相矛盾的话。
+    for inst_id, candle_source in (("BTC-USDT", "okx"), ("ETH-USDT", SOURCE)):
+        closes = CLOSES[inst_id]
+        opens = [
+            datetime(2026, 11, 5, 16, 0, tzinfo=UTC) + DAY * index for index in range(len(closes))
+        ]
+        upsert_candles(
+            [
+                Bar(
+                    inst_id=inst_id,
+                    timeframe=Timeframe.parse("1d"),
+                    open_time=open_time,
+                    open=Decimal(close),
+                    high=Decimal(close),
+                    low=Decimal(close),
+                    close=Decimal(close),
+                    volume=Decimal("10"),
+                    confirm=True,
+                    source=candle_source,
+                )
+                for open_time, close in zip(opens, closes, strict=True)
+            ]
+        )
+    strategy = make_strategy(
+        name="BTC/ETH 相对价值",
+        category="relative_value",
+        direction="long_short",
+        params=PAIR_PARAMS,
+        inst_ids=INSTRUMENTS,
+    )
+
+    response = client.post(
+        "/api/backtests",
+        json=payload(
+            strategy.current_version_id,
+            data_source="okx",
+            targets={"mode": "single", "inst_ids": ["ETH-USDT"]},
+        ),
+    )
+
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert "旧来源" in detail
+    assert "okx_spot" in detail
+    assert "请把数据源改成 okx_spot" in detail
+    assert "缺 0 根" not in detail, "不能一边说「没有缺口」一边拒绝"
+    assert "candle-backfills" not in detail, "回填不会写 okx，给出的下一步必须有效"

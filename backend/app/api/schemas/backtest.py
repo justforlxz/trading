@@ -50,6 +50,13 @@ __all__ = [
     "BacktestTargets",
     "BacktestTrade",
     "BacktestTradeListResponse",
+    "CandleBackfillInstrument",
+    "CandleBackfillJobItem",
+    "CandleBackfillPlan",
+    "CandleBackfillProgress",
+    "CandleBackfillRequest",
+    "CandleBackfillResponse",
+    "CandleBackfillWindow",
     "EquityPoint",
     "GroupEquityPoint",
     "RankingMetric",
@@ -726,6 +733,180 @@ class BacktestSweepResponse(BaseModel):
                             "error_message": None,
                         }
                     ],
+                }
+            ]
+        }
+    )
+
+
+class CandleBackfillRequest(BaseModel):
+    """按「标的 + 时间范围 + 周期」补齐 K 线。
+
+    `data_source` 用 `okx` 表示「按标的类别落到 `okx_spot` / `okx_swap`」；写死一个
+    类别却给了另一类标的会判错——现货与永续的 K 线分开存放，混写会得到一份没有读取
+    方认得的行情。
+    """
+
+    instrument_ids: list[str] = Field(min_length=1)
+    bar: Bar
+    start_date: date
+    end_date: date
+    data_source: DataSource
+
+
+class CandleBackfillWindow(BaseModel):
+    """一段缺口：`[start, end)` 内应到的 K 线一根都没有。"""
+
+    start: UtcDatetime
+    end: UtcDatetime
+
+
+class CandleBackfillInstrument(BaseModel):
+    """一个标的的缺口与回填成本。
+
+    `requests` 按每页 100 根折算，是最乐观的上游往返次数；`missing` 给的是具体缺口
+    时段，不是「有没有数据」的布尔值。
+    """
+
+    inst_id: str
+    inst_type: InstType
+    data_source: DataSource
+    expected_bars: int
+    cached_bars: int
+    bars_needed: int
+    requests: int
+    missing: list[CandleBackfillWindow]
+    earliest_available: UtcDatetime | None = None
+    latest_available: UtcDatetime | None = None
+
+
+class CandleBackfillPlan(BaseModel):
+    """一次回填的成本清单：已缓存多少、要补多少、要打几次上游。"""
+
+    bar: Bar
+    data_source: DataSource
+    start_date: date
+    end_date: date
+    total_bars: int
+    total_requests: int
+    items: list[CandleBackfillInstrument]
+
+
+class CandleBackfillJobItem(BaseModel):
+    inst_id: str
+    status: RunStatus
+    bars_needed: int
+    requests: int
+
+
+class CandleBackfillProgress(BaseModel):
+    """回填任务的进度；`done_requests` 是真正取回的页数，`total_requests` 是估计值。"""
+
+    job_id: str
+    status: RunStatus
+    bar: Bar
+    data_source: DataSource
+    start_date: date
+    end_date: date
+    total_bars: int
+    total_requests: int
+    done_requests: int
+    items: list[CandleBackfillJobItem]
+    error: str | None = None
+    created_at: UtcDatetime
+    finished_at: UtcDatetime | None = None
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "job_id": "cb_0001",
+                    "status": "running",
+                    "bar": "1d",
+                    "data_source": "okx_spot",
+                    "start_date": "2025-11-29",
+                    "end_date": "2026-11-28",
+                    "total_bars": 365,
+                    "total_requests": 4,
+                    "done_requests": 2,
+                    "items": [
+                        {
+                            "inst_id": "XAAPL-USDT",
+                            "status": "running",
+                            "bars_needed": 365,
+                            "requests": 4,
+                        }
+                    ],
+                    "error": None,
+                    "created_at": "2026-11-29T07:20:00Z",
+                    "finished_at": None,
+                }
+            ]
+        }
+    )
+
+
+class CandleBackfillResponse(BaseModel):
+    """回填受理结果：没有缺口时 `job` 为 null，`status` 为 `nothing_to_do`。"""
+
+    status: Literal["nothing_to_do", "queued", "running", "succeeded", "failed"]
+    plan: CandleBackfillPlan
+    job: CandleBackfillProgress | None = None
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "status": "queued",
+                    "plan": {
+                        "bar": "1d",
+                        "data_source": "okx_spot",
+                        "start_date": "2025-11-29",
+                        "end_date": "2026-11-28",
+                        "total_bars": 365,
+                        "total_requests": 4,
+                        "items": [
+                            {
+                                "inst_id": "XAAPL-USDT",
+                                "inst_type": "SPOT",
+                                "data_source": "okx_spot",
+                                "expected_bars": 365,
+                                "cached_bars": 0,
+                                "bars_needed": 365,
+                                "requests": 4,
+                                "missing": [
+                                    {
+                                        "start": "2025-11-29T16:00:00Z",
+                                        "end": "2026-11-29T16:00:00Z",
+                                    }
+                                ],
+                                "earliest_available": None,
+                                "latest_available": None,
+                            }
+                        ],
+                    },
+                    "job": {
+                        "job_id": "cb_0001",
+                        "status": "queued",
+                        "bar": "1d",
+                        "data_source": "okx_spot",
+                        "start_date": "2025-11-29",
+                        "end_date": "2026-11-28",
+                        "total_bars": 365,
+                        "total_requests": 4,
+                        "done_requests": 0,
+                        "items": [
+                            {
+                                "inst_id": "XAAPL-USDT",
+                                "status": "queued",
+                                "bars_needed": 365,
+                                "requests": 4,
+                            }
+                        ],
+                        "error": None,
+                        "created_at": "2026-11-29T07:20:00Z",
+                        "finished_at": None,
+                    },
                 }
             ]
         }

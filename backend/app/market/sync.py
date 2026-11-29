@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -92,6 +92,7 @@ def sync_candles(
     asset_type: str,
     source: str,
     page_limit: int = DEFAULT_PAGE_LIMIT,
+    on_page: Callable[[int], None] | None = None,
 ) -> SyncResult:
     """下载 `[start, end)` 的历史 K 线并幂等落库。
 
@@ -103,6 +104,9 @@ def sync_candles(
     （`okx_spot` / `okx_swap`），`asset_type` 是标的所属资产。`okx_*` 来源一律按
     24/7 市场的交易日定界（UTC+8 零点）；代币化股票在 OKX 的日线也按这个日界，
     不能套用美股交易日，否则会把正确的行情判成缺口。
+
+    每取回一页调用一次 `on_page(累计页数)`：回填要知道「跑到哪了」，而一页就是这条
+    路径上唯一确定的计量单位（上游一页给几根不保证）。不传回调时没有额外开销。
     """
 
     canonical = normalize_bar_or_raise(bar)
@@ -122,6 +126,8 @@ def sync_candles(
         if not page:
             break
         pages += 1
+        if on_page is not None:
+            on_page(pages)
         collected.extend(candle for candle in page if window_start <= candle.open_time < end)
         earliest = min(candle.open_time for candle in page)
         if earliest <= window_start or earliest >= cursor:

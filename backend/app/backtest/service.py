@@ -62,10 +62,12 @@ __all__ = [
     "BacktestSpec",
     "data_fingerprint",
     "delete_run",
+    "find_run_by_result_hash",
     "get_run",
     "latest_linked_backtests",
     "latest_run",
     "list_runs",
+    "result_hash_of",
     "save_run",
     "save_runs",
 ]
@@ -437,6 +439,36 @@ def get_run(run_id: str) -> BacktestRunRecord | None:
             )
         )
     return _record(row, trade_rows, equity_rows, version_id)
+
+
+def result_hash_of(spec: BacktestSpec) -> str:
+    """一份可复现输入的摘要；与落库时写进 `backtest_runs.result_hash` 的值同源。
+
+    接口要在「跑之前」判断这份配置是否已经跑过，因此需要一个不落库也能算的入口。
+    多一条哈希实现就会让判重和落库各说一套，所以这里只是 `_result_hash` 的公开名字。
+    """
+
+    return _result_hash(spec)
+
+
+def find_run_by_result_hash(result_hash: str) -> BacktestRunRecord | None:
+    """按可复现输入摘要找回同一次回测；没有就返回 `None`。
+
+    同一份配置重复提交必须回到同一条运行：再算一遍既浪费，又会造出一堆指标完全相同
+    却各有 `run_id` 的记录，排行榜和详情页都分不清哪条是「那次结果」。取最早的一条，
+    保证重复提交的答案稳定。
+    """
+
+    if not isinstance(result_hash, str) or not result_hash.strip():
+        raise ValidationError("回测的结果摘要不能为空")
+    with session_scope() as session:
+        run_id = session.scalar(
+            select(BacktestRunRow.run_id)
+            .where(BacktestRunRow.result_hash == result_hash)
+            .order_by(BacktestRunRow.created_at)
+            .limit(1)
+        )
+    return None if run_id is None else get_run(run_id)
 
 
 @dataclass(frozen=True, slots=True)

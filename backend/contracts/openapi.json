@@ -3518,6 +3518,474 @@
         "title": "Candle",
         "type": "object"
       },
+      "CandleBackfillInstrument": {
+        "description": "一个标的的缺口与回填成本。\n\n`requests` 按每页 100 根折算，是最乐观的上游往返次数；`missing` 给的是具体缺口\n时段，不是「有没有数据」的布尔值。",
+        "properties": {
+          "bars_needed": {
+            "title": "Bars Needed",
+            "type": "integer"
+          },
+          "cached_bars": {
+            "title": "Cached Bars",
+            "type": "integer"
+          },
+          "data_source": {
+            "enum": [
+              "okx",
+              "okx_spot",
+              "okx_swap"
+            ],
+            "title": "Data Source",
+            "type": "string"
+          },
+          "earliest_available": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earliest Available"
+          },
+          "expected_bars": {
+            "title": "Expected Bars",
+            "type": "integer"
+          },
+          "inst_id": {
+            "title": "Inst Id",
+            "type": "string"
+          },
+          "inst_type": {
+            "enum": [
+              "SPOT",
+              "SWAP"
+            ],
+            "title": "Inst Type",
+            "type": "string"
+          },
+          "latest_available": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Available"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/CandleBackfillWindow"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inst_id",
+          "inst_type",
+          "data_source",
+          "expected_bars",
+          "cached_bars",
+          "bars_needed",
+          "requests",
+          "missing"
+        ],
+        "title": "CandleBackfillInstrument",
+        "type": "object"
+      },
+      "CandleBackfillJobItem": {
+        "properties": {
+          "bars_needed": {
+            "title": "Bars Needed",
+            "type": "integer"
+          },
+          "inst_id": {
+            "title": "Inst Id",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "inst_id",
+          "status",
+          "bars_needed",
+          "requests"
+        ],
+        "title": "CandleBackfillJobItem",
+        "type": "object"
+      },
+      "CandleBackfillPlan": {
+        "description": "一次回填的成本清单：已缓存多少、要补多少、要打几次上游。",
+        "properties": {
+          "bar": {
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "4h",
+              "1d"
+            ],
+            "title": "Bar",
+            "type": "string"
+          },
+          "data_source": {
+            "enum": [
+              "okx",
+              "okx_spot",
+              "okx_swap"
+            ],
+            "title": "Data Source",
+            "type": "string"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CandleBackfillInstrument"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "total_bars": {
+            "title": "Total Bars",
+            "type": "integer"
+          },
+          "total_requests": {
+            "title": "Total Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bar",
+          "data_source",
+          "start_date",
+          "end_date",
+          "total_bars",
+          "total_requests",
+          "items"
+        ],
+        "title": "CandleBackfillPlan",
+        "type": "object"
+      },
+      "CandleBackfillProgress": {
+        "description": "回填任务的进度；`done_requests` 是真正取回的页数，`total_requests` 是估计值。",
+        "examples": [
+          {
+            "bar": "1d",
+            "created_at": "2026-11-29T07:20:00Z",
+            "data_source": "okx_spot",
+            "done_requests": 2,
+            "end_date": "2026-11-28",
+            "items": [
+              {
+                "bars_needed": 365,
+                "inst_id": "XAAPL-USDT",
+                "requests": 4,
+                "status": "running"
+              }
+            ],
+            "job_id": "cb_0001",
+            "start_date": "2025-11-29",
+            "status": "running",
+            "total_bars": 365,
+            "total_requests": 4
+          }
+        ],
+        "properties": {
+          "bar": {
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "4h",
+              "1d"
+            ],
+            "title": "Bar",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "data_source": {
+            "enum": [
+              "okx",
+              "okx_spot",
+              "okx_swap"
+            ],
+            "title": "Data Source",
+            "type": "string"
+          },
+          "done_requests": {
+            "title": "Done Requests",
+            "type": "integer"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CandleBackfillJobItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total_bars": {
+            "title": "Total Bars",
+            "type": "integer"
+          },
+          "total_requests": {
+            "title": "Total Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "bar",
+          "data_source",
+          "start_date",
+          "end_date",
+          "total_bars",
+          "total_requests",
+          "done_requests",
+          "items",
+          "created_at"
+        ],
+        "title": "CandleBackfillProgress",
+        "type": "object"
+      },
+      "CandleBackfillRequest": {
+        "description": "按「标的 + 时间范围 + 周期」补齐 K 线。\n\n`data_source` 用 `okx` 表示「按标的类别落到 `okx_spot` / `okx_swap`」；写死一个\n类别却给了另一类标的会判错——现货与永续的 K 线分开存放，混写会得到一份没有读取\n方认得的行情。",
+        "properties": {
+          "bar": {
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "4h",
+              "1d"
+            ],
+            "title": "Bar",
+            "type": "string"
+          },
+          "data_source": {
+            "enum": [
+              "okx",
+              "okx_spot",
+              "okx_swap"
+            ],
+            "title": "Data Source",
+            "type": "string"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "instrument_ids": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Instrument Ids",
+            "type": "array"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_ids",
+          "bar",
+          "start_date",
+          "end_date",
+          "data_source"
+        ],
+        "title": "CandleBackfillRequest",
+        "type": "object"
+      },
+      "CandleBackfillResponse": {
+        "description": "回填受理结果：没有缺口时 `job` 为 null，`status` 为 `nothing_to_do`。",
+        "examples": [
+          {
+            "job": {
+              "bar": "1d",
+              "created_at": "2026-11-29T07:20:00Z",
+              "data_source": "okx_spot",
+              "done_requests": 0,
+              "end_date": "2026-11-28",
+              "items": [
+                {
+                  "bars_needed": 365,
+                  "inst_id": "XAAPL-USDT",
+                  "requests": 4,
+                  "status": "queued"
+                }
+              ],
+              "job_id": "cb_0001",
+              "start_date": "2025-11-29",
+              "status": "queued",
+              "total_bars": 365,
+              "total_requests": 4
+            },
+            "plan": {
+              "bar": "1d",
+              "data_source": "okx_spot",
+              "end_date": "2026-11-28",
+              "items": [
+                {
+                  "bars_needed": 365,
+                  "cached_bars": 0,
+                  "data_source": "okx_spot",
+                  "expected_bars": 365,
+                  "inst_id": "XAAPL-USDT",
+                  "inst_type": "SPOT",
+                  "missing": [
+                    {
+                      "end": "2026-11-29T16:00:00Z",
+                      "start": "2025-11-29T16:00:00Z"
+                    }
+                  ],
+                  "requests": 4
+                }
+              ],
+              "start_date": "2025-11-29",
+              "total_bars": 365,
+              "total_requests": 4
+            },
+            "status": "queued"
+          }
+        ],
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandleBackfillProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "$ref": "#/components/schemas/CandleBackfillPlan"
+          },
+          "status": {
+            "enum": [
+              "nothing_to_do",
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "plan"
+        ],
+        "title": "CandleBackfillResponse",
+        "type": "object"
+      },
+      "CandleBackfillWindow": {
+        "description": "一段缺口：`[start, end)` 内应到的 K 线一根都没有。",
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "CandleBackfillWindow",
+        "type": "object"
+      },
       "CandleSeriesResponse": {
         "description": "K 线窗口。数据不足时 `available_from` 如实反映真实起点，禁止补造。",
         "examples": [
@@ -16061,6 +16529,91 @@
           }
         },
         "summary": "Create Backtest",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtests/candle-backfills": {
+      "post": {
+        "description": "按「标的 + 时间范围 + 周期」补齐 K 线，返回计划与任务。\n\n## 只补缺口\n\n计划按「该周期应有的 open_time」逐根比对库里已有的 K 线，因此已经缓存的区间\n一页都不再取。同一份请求重复提交时 `total_requests` 会变成 0、`status` 是\n`nothing_to_do`，不访问上游。\n\n## 一律进后台\n\n一年 1d 只要 4 次上游往返，一年 1h 要 90 次。把回填放在请求线程里，后一种必然\n超时，因此这里只受理：返回 `202` 与任务标识，进度用\n`GET /api/backtests/candle-backfills/{job_id}` 查。\n\n## 超上限提前拒绝\n\n单个标的需要补的根数超过上限时返回 400 并说清需要多少根、要几次请求，不去尝试\n「慢慢跑」。",
+        "operationId": "create_candle_backfill_api_backtests_candle_backfills_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandleBackfillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandleBackfillResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Candle Backfill",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtests/candle-backfills/{job_id}": {
+      "get": {
+        "description": "查一次回填任务的进度；任务历史只在内存里，进程重启后查不到。",
+        "operationId": "get_candle_backfill_api_backtests_candle_backfills__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandleBackfillProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Candle Backfill",
         "tags": [
           "backtest"
         ]

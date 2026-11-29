@@ -10,6 +10,7 @@
 注意 `correlation(...)` 是「两个标的」的编排入口，纯数学模块仍是 `app.market.correlation`。
 """
 
+from app.market.backfill import BackfillPlan, describe_insufficient, plan_backfill, run_backfill
 from app.market.breadth import (
     MIN_RESONANCE_PARTICIPANTS,
     advance_decline,
@@ -125,6 +126,7 @@ __all__ = [
     "TOKENIZED_EQUITY",
     "UNKNOWN_ASSET",
     "US_EQUITY",
+    "BackfillPlan",
     "Candle",
     "CandleGap",
     "CorrelationSnapshot",
@@ -150,6 +152,7 @@ __all__ = [
     "current_bar",
     "daily_open_time",
     "data_range",
+    "describe_insufficient",
     "divergence",
     "duplicate_open_times",
     "exchange_session",
@@ -176,11 +179,13 @@ __all__ = [
     "p_value",
     "parse_funding_rows",
     "pearson",
+    "plan_backfill",
     "primary_source",
     "relative_strength_ratio",
     "resonance_strength",
     "rolling_correlation",
     "rolling_sign_agreement",
+    "run_backfill",
     "save_snapshot",
     "settlement_epoch",
     "spearman",

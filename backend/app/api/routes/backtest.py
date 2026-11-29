@@ -28,12 +28,12 @@ from __future__ import annotations
 
 import csv
 import io
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.activity import record_activity
 from app.api.mapping import decimal_str
@@ -61,6 +61,13 @@ from app.api.schemas import (
     BacktestRunSummary,
     BacktestTrade,
     BacktestTradeListResponse,
+    CandleBackfillInstrument,
+    CandleBackfillJobItem,
+    CandleBackfillPlan,
+    CandleBackfillProgress,
+    CandleBackfillRequest,
+    CandleBackfillResponse,
+    CandleBackfillWindow,
     EquityPoint,
     GroupEquityPoint,
     RankingMetric,
@@ -75,18 +82,25 @@ from app.backtest import (
     CostModel,
     data_fingerprint,
     delete_run,
+    find_run_by_result_hash,
     get_run,
     list_runs,
     rank_rows,
+    result_hash_of,
     run_backtest,
     save_runs,
 )
-from app.core import InstrumentRef, ValidationError
+from app.core import DataUnavailable, InstrumentRef, ValidationError
 from app.db import session_scope
 from app.indicators import compute
 from app.instrument import Instrument, list_instruments
-from app.jobs import TargetScope, resolve_scope
-from app.market import load_candles
+from app.jobs import BackfillJobView, BackfillQueue, TargetScope, resolve_scope
+from app.market import (
+    BackfillPlan,
+    describe_insufficient,
+    load_candles,
+    plan_backfill,
+)
 from app.strategy import (
     InstanceRecord,
     StrategyVersionRecord,
@@ -205,19 +219,12 @@ def _create_backtest(payload: BacktestRequest) -> BacktestBatchResponse:
 
     # 先把每个标的都算成一份待落库的计划：任何一步失败时数据库里还没有任何一行。
     plans: list[BacktestRunPlan] = []
-    for instrument in instruments:
-        bars = load_candles(
-            instrument.symbol,
-            payload.bar,
-            start=start,
-            end=end,
-            source=payload.data_source,
-        )
-        if not bars:
-            raise ValidationError(
-                f"标的 {instrument.symbol} 在 {payload.start_date} ~ {payload.end_date} "
-                f"没有 {payload.bar} 周期的 {payload.data_source} 行情"
-            )
+    #: 已有同配置运行的位置：重复提交回到同一条 run，不重算、不新写（幂等）。
+    reused: dict[int, BacktestRunRecord] = {}
+    #: 新算出来的运行在整批里的位置，落库后按它放回原来的顺序。
+    fresh: list[int] = []
+    for index, instrument in enumerate(instruments):
+        bars = _load_run_candles(instrument, payload, start, end)
         by_key = {instrument.product_key: bars}
         timeline = {bar.open_time for bar in bars}
         run_request = BacktestInput(
@@ -252,6 +259,11 @@ def _create_backtest(payload: BacktestRequest) -> BacktestBatchResponse:
             initial_capital=initial_capital,
             costs=costs,
         )
+        existing = find_run_by_result_hash(result_hash_of(run_spec))
+        if existing is not None:
+            reused[index] = existing
+            continue
+        fresh.append(index)
         plans.append(
             BacktestRunPlan(
                 request=run_request,
@@ -260,7 +272,22 @@ def _create_backtest(payload: BacktestRequest) -> BacktestBatchResponse:
             )
         )
 
-    # 整批一个事务：开始记录、运行、交易、净值与完成记录一起提交或一起回滚。
+    saved = _persist_batch(plans, payload)
+    resolved = _ordered_records(len(instruments), reused, fresh, saved)
+    return BacktestBatchResponse(
+        **_summary(resolved[0]).model_dump(),
+        run_ids=[record.run_id for record in resolved],
+        group_equity=_group_equity(resolved),
+    )
+
+
+def _persist_batch(
+    plans: Sequence[BacktestRunPlan], payload: BacktestRequest
+) -> tuple[BacktestRunRecord, ...]:
+    """新算出来的计划在一个事务里落库：开始记录与结果同一次提交、一起回滚。"""
+
+    if not plans:
+        return ()
     with session_scope() as session:
         record_activity(
             session=session,
@@ -277,12 +304,74 @@ def _create_backtest(payload: BacktestRequest) -> BacktestBatchResponse:
                 "data_source": payload.data_source,
             },
         )
-        records = save_runs(plans, session=session)
-    return BacktestBatchResponse(
-        **_summary(records[0]).model_dump(),
-        run_ids=[record.run_id for record in records],
-        group_equity=_group_equity(records),
+        return save_runs(plans, session=session)
+
+
+def _ordered_records(
+    count: int,
+    reused: Mapping[int, BacktestRunRecord],
+    fresh: Sequence[int],
+    saved: Sequence[BacktestRunRecord],
+) -> list[BacktestRunRecord]:
+    """复用的与新写的按标的原顺序放回去：响应里的第一条必须是第一个标的的运行。"""
+
+    records: list[BacktestRunRecord | None] = [None] * count
+    for index, record in reused.items():
+        records[index] = record
+    for index, record in zip(fresh, saved, strict=True):
+        records[index] = record
+    return [record for record in records if record is not None]
+
+
+@backtest_router.post(
+    "/backtests/candle-backfills", response_model=CandleBackfillResponse, status_code=202
+)
+def create_candle_backfill(
+    payload: CandleBackfillRequest, request: Request
+) -> CandleBackfillResponse:
+    """按「标的 + 时间范围 + 周期」补齐 K 线，返回计划与任务。
+
+    ## 只补缺口
+
+    计划按「该周期应有的 open_time」逐根比对库里已有的 K 线，因此已经缓存的区间
+    一页都不再取。同一份请求重复提交时 `total_requests` 会变成 0、`status` 是
+    `nothing_to_do`，不访问上游。
+
+    ## 一律进后台
+
+    一年 1d 只要 4 次上游往返，一年 1h 要 90 次。把回填放在请求线程里，后一种必然
+    超时，因此这里只受理：返回 `202` 与任务标识，进度用
+    `GET /api/backtests/candle-backfills/{job_id}` 查。
+
+    ## 超上限提前拒绝
+
+    单个标的需要补的根数超过上限时返回 400 并说清需要多少根、要几次请求，不去尝试
+    「慢慢跑」。
+    """
+
+    queue = _backfill_queue(request)
+    instruments = _resolve_backfill_instruments(payload.instrument_ids)
+    start, end = _backfill_window(payload.start_date, payload.end_date)
+    plan = plan_backfill(instruments, payload.bar, start, end, source=payload.data_source)
+    plan_model = _backfill_plan(plan)
+    if not plan.needs_work:
+        return CandleBackfillResponse(status="nothing_to_do", plan=plan_model, job=None)
+    view = queue.submit(plan)
+    return CandleBackfillResponse(
+        status=view.status,
+        plan=plan_model,
+        job=_backfill_progress(view),
     )
+
+
+@backtest_router.get("/backtests/candle-backfills/{job_id}", response_model=CandleBackfillProgress)
+def get_candle_backfill(job_id: str, request: Request) -> CandleBackfillProgress:
+    """查一次回填任务的进度；任务历史只在内存里，进程重启后查不到。"""
+
+    view = _backfill_queue(request).get(job_id)
+    if view is None:
+        raise HTTPException(status_code=404, detail=f"未找到 K 线回填任务 {job_id}")
+    return _backfill_progress(view)
 
 
 @backtest_router.get("/backtests", response_model=BacktestRunListResponse)
@@ -752,6 +841,136 @@ def _group_equity(records: Sequence[BacktestRunRecord]) -> list[GroupEquityPoint
         if count:
             combined.append(GroupEquityPoint(time=moment, nav=decimal_str(total / Decimal(count))))
     return combined
+
+
+def _load_run_candles(
+    instrument: Instrument, payload: BacktestRequest, start: datetime, end: datetime
+) -> list[Any]:
+    """读本次运行窗口内的 K 线；一根都没有时给结构化说明，不返回空结果。
+
+    「缺数据」必须是可据此行动的一句话：哪个标的、缺多少根、库里最早一根是什么时候、
+    下一步该做什么。读取与说明用的是**同一个来源**（`payload.data_source` 原样传下去）：
+    两边各解析一次，就会写出「缺 0 根 … 请先回填」这种既矛盾、又照做无效的拒绝。
+    """
+
+    bars = load_candles(
+        instrument.symbol,
+        payload.bar,
+        start=start,
+        end=end,
+        source=payload.data_source,
+    )
+    if bars:
+        return bars
+    raise ValidationError(
+        describe_insufficient(
+            instrument,
+            payload.bar,
+            start,
+            end + timedelta(seconds=1),
+            source=payload.data_source,
+        )
+    )
+
+
+def _backfill_queue(request: Request) -> BackfillQueue:
+    """装配层交给本进程的回填队列；没有装配就是部署错误，不能静默不补。"""
+
+    queue = getattr(request.app.state, "backfill_queue", None)
+    if not isinstance(queue, BackfillQueue):
+        raise DataUnavailable("K 线回填队列未启动, 请稍后重试")
+    return queue
+
+
+def _resolve_backfill_instruments(inst_ids: Sequence[str]) -> tuple[Instrument, ...]:
+    """把标识解析成标的行；不认识的标识明确报错，不猜、不跳过。
+
+    回填是写库动作：把一个打错的标的静默跳过，调用方会以为「已经补齐」，而回测会在
+    另一个地方以「没有行情」失败。
+    """
+
+    known = {row.symbol: row for row in list_instruments()}
+    resolved: list[Instrument] = []
+    for inst_id in dict.fromkeys(inst_ids):
+        row = known.get(inst_id)
+        if row is None:
+            raise ValidationError(f"未找到标的 {inst_id}; 请先同步标的")
+        resolved.append(row)
+    return tuple(resolved)
+
+
+def _backfill_window(start_date: date, end_date: date) -> tuple[datetime, datetime]:
+    """业务日期区间 → 半开时刻区间：起点当天零点，终点次日零点。
+
+    结束日包含当天，因此终点取次日零点而不是当天 23:59:59——半开区间里少一秒就少
+    一根日线，回填完再数根数会对不上。
+    """
+
+    if start_date > end_date:
+        raise ValidationError(f"回填区间起点 {start_date} 晚于终点 {end_date}")
+    return (
+        datetime.combine(start_date, time.min, tzinfo=UTC),
+        datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=UTC),
+    )
+
+
+def _backfill_plan(plan: BackfillPlan) -> CandleBackfillPlan:
+    """域里的回填计划 → 契约模型。"""
+
+    return CandleBackfillPlan(
+        bar=plan.bar,
+        data_source=plan.source,
+        start_date=plan.start.date(),
+        end_date=(plan.end - timedelta(days=1)).date(),
+        total_bars=plan.bars_needed,
+        total_requests=plan.requests,
+        items=[
+            CandleBackfillInstrument(
+                inst_id=item.inst_id,
+                inst_type=item.inst_type,
+                data_source=item.source,
+                expected_bars=item.expected_bars,
+                cached_bars=item.cached_bars,
+                bars_needed=item.bars_needed,
+                requests=item.requests,
+                missing=[
+                    CandleBackfillWindow(start=window.start, end=window.end)
+                    for window in item.missing
+                ],
+                earliest_available=item.earliest_available,
+                latest_available=item.latest_available,
+            )
+            for item in plan.items
+        ],
+    )
+
+
+def _backfill_progress(view: BackfillJobView) -> CandleBackfillProgress:
+    """后台任务的视图 → 进度契约。"""
+
+    return CandleBackfillProgress(
+        job_id=view.job_id,
+        status=view.status,
+        bar=view.bar,
+        data_source=view.data_source,
+        start_date=view.start.date(),
+        end_date=(view.end - timedelta(days=1)).date(),
+        total_bars=view.total_bars,
+        total_requests=view.total_requests,
+        done_requests=view.done_requests,
+        items=[
+            CandleBackfillJobItem(
+                inst_id=item.inst_id,
+                status=item.status,
+                bars_needed=item.bars_needed,
+                requests=item.requests,
+            )
+            for item in view.items
+        ],
+        error=view.error,
+        created_at=view.created_at,
+        finished_at=view.finished_at,
+    )
 
 
 def _window(start_date: date, end_date: date) -> tuple[datetime, datetime]:

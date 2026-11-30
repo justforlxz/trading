@@ -25,6 +25,15 @@ import {
   type StrategyStatus,
   type StrategyTimeframe,
 } from "../../lib/strategies";
+import { useConditionCatalog } from "../../lib/condition-catalog";
+import {
+  buildRule,
+  defaultDraft,
+  draftFromRuleJson,
+  validateDraft,
+  type StrategyRuleDraft,
+} from "../../lib/strategy-builder";
+import { StrategyDefinitionFields } from "./condition-builder";
 
 const INPUT_CLASS =
   "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -105,9 +114,7 @@ type CreateFields = {
   description: string;
   timeframe: StrategyTimeframe;
   direction: StrategyDirection;
-  ruleJson: string;
   parameters: string;
-  positionSizing: string;
   costModel: string;
   instrumentIds: string;
   changeNote: string;
@@ -119,16 +126,11 @@ const EMPTY_CREATE_FIELDS: CreateFields = {
   description: "",
   timeframe: "1d",
   direction: "long_only",
-  ruleJson: "",
   parameters: "{}",
-  positionSizing: "",
   costModel: "",
   instrumentIds: "",
   changeNote: "",
 };
-
-const RULE_PLACEHOLDER =
-  '{"timeframe":"1d","direction":"long_only","entry":{"all":[{"left":"MA(20)","op":">","right":"MA(60)"}]},"exit":{"any":[{"left":"MA(20)","op":"<","right":"MA(60)"}]}}';
 
 function CategorySelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const known = STRATEGY_CATEGORY_OPTIONS.some((option) => option.value === value);
@@ -200,28 +202,49 @@ export function CreateStrategyDialog({
   onCreated: (created: StrategyCreatedResponse) => void;
 }) {
   const [fields, setFields] = useState<CreateFields>(EMPTY_CREATE_FIELDS);
+  const [draft, setDraft] = useState<StrategyRuleDraft | null>(null);
+  const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const catalogState = useConditionCatalog();
+  const catalog = catalogState.catalog;
+
+  useEffect(() => {
+    if (catalog === null || draft !== null) return;
+    setDraft(defaultDraft(catalog));
+  }, [catalog, draft]);
 
   const update = (patch: Partial<CreateFields>) =>
     setFields((current) => ({ ...current, ...patch }));
 
+  const errors =
+    showErrors && catalog !== null && draft !== null ? validateDraft(draft, catalog) : {};
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || catalog === null || draft === null) return;
+    const nextErrors = validateDraft(draft, catalog);
+    if (Object.keys(nextErrors).length > 0) {
+      setShowErrors(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
+      const built = buildRule(draft, catalog, {
+        timeframe: fields.timeframe,
+        direction: fields.direction,
+      });
       const created = await createStrategy({
         name: fields.name.trim(),
         category: fields.category,
         description: fields.description.trim() || null,
         timeframe: fields.timeframe,
         direction: fields.direction,
-        rule_json: parseJsonObject(fields.ruleJson, "规则 JSON"),
+        rule_json: built.rule,
         parameters: parseJsonObject(fields.parameters, "参数"),
         instrument_ids: splitInstrumentIds(fields.instrumentIds),
-        position_sizing: parseOptionalJsonObject(fields.positionSizing, "仓位规则"),
+        position_sizing: built.positionSizing,
         cost_model: parseOptionalJsonObject(fields.costModel, "成本模型"),
         change_note: fields.changeNote.trim() || null,
       });
@@ -236,7 +259,7 @@ export function CreateStrategyDialog({
   return (
     <Dialog
       title="新建策略"
-      description="创建策略与第一个草稿版本。规则 JSON 由后端校验；标的标识按行或逗号分隔。"
+      description="条件由下拉拼出；保存时按现有版本语义生成第一个草稿版本。标的标识按行或逗号分隔。"
       onClose={onClose}
     >
       <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
@@ -284,16 +307,14 @@ export function CreateStrategyDialog({
           </label>
         </div>
 
-        <label className={LABEL_CLASS}>
-          <span className="text-muted-foreground">规则 JSON</span>
-          <textarea
-            className={TEXTAREA_CLASS}
-            value={fields.ruleJson}
-            onChange={(event) => update({ ruleJson: event.target.value })}
-            placeholder={RULE_PLACEHOLDER}
-            required
+        {draft === null ? null : (
+          <StrategyDefinitionFields
+            catalogState={catalogState}
+            draft={draft}
+            errors={errors}
+            onChange={setDraft}
           />
-        </label>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className={LABEL_CLASS}>
@@ -306,23 +327,14 @@ export function CreateStrategyDialog({
             />
           </label>
           <label className={LABEL_CLASS}>
-            <span className="text-muted-foreground">仓位规则 JSON（可选）</span>
+            <span className="text-muted-foreground">成本模型 JSON（可选）</span>
             <textarea
               className={TEXTAREA_CLASS}
-              value={fields.positionSizing}
-              onChange={(event) => update({ positionSizing: event.target.value })}
+              value={fields.costModel}
+              onChange={(event) => update({ costModel: event.target.value })}
             />
           </label>
         </div>
-
-        <label className={LABEL_CLASS}>
-          <span className="text-muted-foreground">成本模型 JSON（可选）</span>
-          <textarea
-            className={TEXTAREA_CLASS}
-            value={fields.costModel}
-            onChange={(event) => update({ costModel: event.target.value })}
-          />
-        </label>
 
         <label className={LABEL_CLASS}>
           <span className="text-muted-foreground">标的集合（每行一个，或用逗号分隔）</span>
@@ -347,7 +359,7 @@ export function CreateStrategyDialog({
           <Button type="button" variant="outline" onClick={onClose}>
             取消
           </Button>
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || draft === null || catalog === null}>
             {busy ? "创建中…" : "创建策略"}
           </Button>
         </div>
@@ -359,9 +371,7 @@ export function CreateStrategyDialog({
 type VersionFields = {
   timeframe: StrategyTimeframe;
   direction: StrategyDirection;
-  ruleJson: string;
   parameters: string;
-  positionSizing: string;
   costModel: string;
   instrumentIds: string;
   changeNote: string;
@@ -371,9 +381,7 @@ function versionFieldsFrom(current: StrategyVersionDetail): VersionFields {
   return {
     timeframe: current.timeframe,
     direction: current.direction,
-    ruleJson: prettyJson(current.rule_json),
     parameters: prettyJson(current.parameters),
-    positionSizing: prettyJson(current.position_sizing),
     costModel: prettyJson(current.cost_model),
     instrumentIds: joinInstrumentIds(current.instrument_ids),
     changeNote: "",
@@ -392,24 +400,45 @@ export function NewVersionDialog({
   onCreated: (version: StrategyVersionDetail) => void;
 }) {
   const [fields, setFields] = useState<VersionFields>(() => versionFieldsFrom(current));
+  const [draft, setDraft] = useState<StrategyRuleDraft | null>(null);
+  const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const catalogState = useConditionCatalog();
+  const catalog = catalogState.catalog;
+
+  useEffect(() => {
+    if (catalog === null || draft !== null) return;
+    setDraft(draftFromRuleJson(current.rule_json, current.position_sizing ?? null, catalog));
+  }, [catalog, current, draft]);
 
   const update = (patch: Partial<VersionFields>) =>
     setFields((value) => ({ ...value, ...patch }));
 
+  const errors =
+    showErrors && catalog !== null && draft !== null ? validateDraft(draft, catalog) : {};
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || catalog === null || draft === null) return;
+    const nextErrors = validateDraft(draft, catalog);
+    if (Object.keys(nextErrors).length > 0) {
+      setShowErrors(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
+      const built = buildRule(draft, catalog, {
+        timeframe: fields.timeframe,
+        direction: fields.direction,
+      });
       const body: StrategyVersionCreateRequest = {
         timeframe: fields.timeframe,
         direction: fields.direction,
-        rule_json: parseJsonObject(fields.ruleJson, "规则 JSON"),
+        rule_json: built.rule,
         parameters: parseJsonObject(fields.parameters, "参数"),
-        position_sizing: parseOptionalJsonObject(fields.positionSizing, "仓位规则"),
+        position_sizing: built.positionSizing,
         cost_model: parseOptionalJsonObject(fields.costModel, "成本模型"),
         instrument_ids: splitInstrumentIds(fields.instrumentIds),
         change_note: fields.changeNote.trim() || null,
@@ -448,15 +477,14 @@ export function NewVersionDialog({
           </label>
         </div>
 
-        <label className={LABEL_CLASS}>
-          <span className="text-muted-foreground">规则 JSON</span>
-          <textarea
-            className={TEXTAREA_CLASS}
-            value={fields.ruleJson}
-            onChange={(event) => update({ ruleJson: event.target.value })}
-            required
+        {draft === null ? null : (
+          <StrategyDefinitionFields
+            catalogState={catalogState}
+            draft={draft}
+            errors={errors}
+            onChange={setDraft}
           />
-        </label>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className={LABEL_CLASS}>
@@ -469,23 +497,14 @@ export function NewVersionDialog({
             />
           </label>
           <label className={LABEL_CLASS}>
-            <span className="text-muted-foreground">仓位规则 JSON</span>
+            <span className="text-muted-foreground">成本模型 JSON</span>
             <textarea
               className={TEXTAREA_CLASS}
-              value={fields.positionSizing}
-              onChange={(event) => update({ positionSizing: event.target.value })}
+              value={fields.costModel}
+              onChange={(event) => update({ costModel: event.target.value })}
             />
           </label>
         </div>
-
-        <label className={LABEL_CLASS}>
-          <span className="text-muted-foreground">成本模型 JSON</span>
-          <textarea
-            className={TEXTAREA_CLASS}
-            value={fields.costModel}
-            onChange={(event) => update({ costModel: event.target.value })}
-          />
-        </label>
 
         <label className={LABEL_CLASS}>
           <span className="text-muted-foreground">标的集合（每行一个，或用逗号分隔）</span>
@@ -509,7 +528,7 @@ export function NewVersionDialog({
           <Button type="button" variant="outline" onClick={onClose}>
             取消
           </Button>
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || draft === null || catalog === null}>
             {busy ? "创建中…" : "创建新版本"}
           </Button>
         </div>

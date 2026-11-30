@@ -199,7 +199,7 @@ export default function StrategiesPage() {
       <PageHeading
         eyebrow="Strategies"
         title="策略与回测"
-        description="用户策略、不可变版本、规则 JSON、标的关联与回测记录都来自后端接口。编辑规则会生成新版本，历史回测继续指向生成时的版本。"
+        description="用条件拼出策略，不用写 JSON。改规则会生成新版本，历史回测仍指向生成时的版本；版本目录与标的关联都来自后端接口。"
       />
 
       {error ? (

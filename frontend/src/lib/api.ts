@@ -44,6 +44,10 @@ export type InstrumentAnalysisCoverage = InstrumentAnalysisResponse["coverage"][
 export type InstrumentAnalysisBar = InstrumentAnalysisResponse["bar"];
 export type InstrumentSyncRequest = components["schemas"]["InstrumentSyncRequest"];
 export type InstrumentSyncResponse = components["schemas"]["InstrumentSyncResponse"];
+export type ConditionCatalogResponse = components["schemas"]["ConditionCatalogResponse"];
+export type ConditionIndicator = components["schemas"]["ConditionIndicator"];
+export type ConditionOutput = components["schemas"]["ConditionOutput"];
+export type IndicatorParamSpec = components["schemas"]["ParamSpec"];
 export type InstrumentSyncStatus = InstrumentSyncResponse["status"];
 export type CandleSeriesResponse = components["schemas"]["CandleSeriesResponse"];
 export type CandleBar = CandleSeriesResponse["bar"];
@@ -281,6 +285,10 @@ export function fetchCandles(
   return request<CandleSeriesResponse>(
     `/instruments/${encodeURIComponent(instId)}/candles?${query.toString()}`,
   );
+}
+/** 回测条件的指标清单：下拉选项、参数默认值与输出列都来自这里，前端不写死。 */
+export function fetchConditionCatalog(): Promise<ConditionCatalogResponse> {
+  return request<ConditionCatalogResponse>("/indicators/conditions");
 }
 
 export function fetchIndicatorSeries(

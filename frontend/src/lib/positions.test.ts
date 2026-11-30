@@ -24,6 +24,7 @@ import {
   priceText,
   positionSideLabel,
   signedAmountText,
+  snapshotAgeText,
   stopStatusLabel,
   stopStatusTone,
   type AccountSummary,
@@ -479,5 +480,29 @@ describe("尘埃说明", () => {
   it("没有尘埃时不占位", () => {
     expect(dustHiddenText(0)).toBeNull();
     expect(dustHiddenText(null)).toBeNull();
+  });
+});
+
+describe("快照有多旧", () => {
+  const now = new Date("2026-11-25T12:00:00Z");
+
+  it("分钟级按分钟说", () => {
+    expect(snapshotAgeText("2026-11-25T11:45:00Z", now)).toBe("15 分钟前");
+  });
+
+  it("不到一分钟说「刚刚」", () => {
+    expect(snapshotAgeText("2026-11-25T11:59:30Z", now)).toBe("刚刚");
+  });
+
+  it("超过一小时按小时说，超过一天按天说", () => {
+    expect(snapshotAgeText("2026-11-25T09:00:00Z", now)).toBe("3 小时前");
+    expect(snapshotAgeText("2026-11-22T12:00:00Z", now)).toBe("3 天前");
+  });
+
+  it("没有时刻时只说「上一次」，不编时间", () => {
+    expect(snapshotAgeText(null, now)).toBe("上一次");
+    expect(snapshotAgeText(undefined, now)).toBe("上一次");
+    expect(snapshotAgeText("", now)).toBe("上一次");
+    expect(snapshotAgeText("不是时间", now)).toBe("上一次");
   });
 });

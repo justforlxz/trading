@@ -11,6 +11,10 @@
 直接读一次 OKX 公共 ticker。两个来源都带上来源与报价时刻，页面据此说明价格有多旧。
 没有行情时 `price`、`market_value`、`unrealized_pnl` 均为 `None`，并标记
 `price_status="unavailable"`，不拿相似标的价格替代。
+
+持仓快照有两个写入来源，字段完整度不同：私有频道推送每 5 秒写一条、只带少量字段
+（`upl` 等），REST 同步每天一次、字段完整。因此读侧不能整行取最新，必须逐字段取
+最近非空（见 `_merged_positions`），否则一次推送就能把标记价、保证金冲成空白。
 """
 
 from __future__ import annotations
@@ -23,7 +27,8 @@ from decimal import Decimal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import Numeric, and_, cast, delete, func, or_, select, update
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -443,8 +448,13 @@ def record_exchange_snapshot(
     positions: Sequence[ExchangePosition] | None = None,
     stops: Sequence[StopOrder] | None = None,
     stops_available: bool = True,
+    include_view: bool = True,
 ) -> AccountView | None:
     """把一次账户与持仓快照写进 B2 的表；只写传入的部分，不补造缺失数据。
+
+    `include_view=False` 只落库、不算账户视图：私有频道推送每 5 秒写一次，调用方
+    （`StreamHub._persist`）并不使用返回值，而算视图要走一次持仓字段合并与一次今日
+    盈亏查询——不写库的那部分没必要跟着高频推送跑。
 
     `positions` 为空集合表示这一批明确没有持仓，会删除该时刻的旧行并标记该时刻
     已携带持仓批次；传 `None` 表示这次调用不涉及持仓，标记保持原值。传非空集合时
@@ -565,7 +575,7 @@ def record_exchange_snapshot(
                 )
                 .values(positions_included=True)
             )
-        if snapshot is None:
+        if snapshot is None or not include_view:
             return None
         latest = _latest_account_row(session)
         assert latest is not None  # 刚写入或在同一时刻已存在
@@ -655,13 +665,7 @@ def exchange_positions(*, require_mapped: bool = False) -> ExchangePositionsView
         latest = _latest_account_row(session)
         if latest is None:
             return ExchangePositionsView(None, _unconfigured_status(), ())
-        rows = list(
-            session.scalars(
-                select(ExchangePositionSnapshotRow)
-                .where(ExchangePositionSnapshotRow.captured_at == latest.captured_at)
-                .order_by(ExchangePositionSnapshotRow.pos_id)
-            )
-        )
+        rows = _merged_positions(session, latest)
         stops = _stop_answers(session, [row.pos_id for row in rows])
         if require_mapped:
             _ensure_instruments_synced(session, {row.inst_id for row in rows})
@@ -699,13 +703,7 @@ def position_cards(
         latest = _latest_account_row(session)
         if latest is None:
             return PositionCardsView(None, _unconfigured_status(), ())
-        rows = list(
-            session.scalars(
-                select(ExchangePositionSnapshotRow)
-                .where(ExchangePositionSnapshotRow.captured_at == latest.captured_at)
-                .order_by(ExchangePositionSnapshotRow.pos_id)
-            )
-        )
+        rows = _merged_positions(session, latest)
         stops = _stop_answers(session, [row.pos_id for row in rows])
         status = _configured_status()
 
@@ -720,7 +718,6 @@ def position_cards(
             row,
             instruments.get(row.inst_id),
             quotes.get(row.inst_id),
-            latest.captured_at,
             moment,
         )
         for row in rows
@@ -799,10 +796,9 @@ def instrument_order_history(
 
 
 def _card_facts(
-    row: ExchangePositionSnapshotRow,
+    row: _SnapshotRow,
     instrument: Instrument | None,
     quote: _Quote | None,
-    captured_at: datetime,
     now: datetime,
 ) -> _CardFacts:
     """一张卡片补齐标记价后的原始事实：价格、盈亏、投入与名义价值。
@@ -825,8 +821,9 @@ def _card_facts(
     """
 
     mark_px = row.mark_px
-    mark_px_at = captured_at if mark_px is not None else None
-    mark_px_source = row.source if mark_px is not None else None
+    # 标记价可能来自几小时前的同步行，时刻与来源跟着那一行走（见 `_merged_positions`）。
+    mark_px_at = row.mark_px_at
+    mark_px_source = row.mark_px_source
     if mark_px is None and _is_spot_position(instrument) and quote is not None:
         mark_px = quote.price
         mark_px_source = quote.source
@@ -857,7 +854,7 @@ def _is_spot_position(instrument: Instrument | None) -> bool:
 
 
 def _profit(
-    row: ExchangePositionSnapshotRow,
+    row: _SnapshotRow,
     instrument: Instrument | None,
 ) -> tuple[Decimal | None, Decimal | None]:
     """未实现盈亏与盈亏率：直接取落库值，卡片不重算。
@@ -874,7 +871,7 @@ def _profit(
 
 
 def _row_notional(
-    row: ExchangePositionSnapshotRow,
+    row: _SnapshotRow,
     instrument: Instrument | None,
     quote: _Quote | None,
 ) -> Decimal | None:
@@ -898,7 +895,7 @@ def _row_notional(
 
 
 def _cost_basis(
-    row: ExchangePositionSnapshotRow,
+    row: _SnapshotRow,
     instrument: Instrument | None,
     notional: Decimal | None,
 ) -> Decimal | None:
@@ -961,7 +958,7 @@ def _notional(
 
 
 def _margin_used(
-    row: ExchangePositionSnapshotRow,
+    row: _SnapshotRow,
     instrument: Instrument,
     notional: Decimal | None,
 ) -> tuple[Decimal, bool]:
@@ -1040,6 +1037,201 @@ def _latest_account_row(session: Session) -> AccountSnapshotRow | None:
         .order_by(AccountSnapshotRow.captured_at.desc(), AccountSnapshotRow.id.desc())
         .limit(1)
     ).first()
+
+
+#: 同一 `pos_id` 上按字段取最近非空时参与合并的列。
+#:
+#: 私有频道推送每 5 秒写一条快照，只带 `upl` / `upl_ratio` 等少数几列：实测 5415 条
+#: 推送行里带标记价的只有 361 条、带保证金的 361 条、带止损的 0 条。标记价、保证金、
+#: 名义价值、保本价这些字段只有 REST 同步（每天 00:00 一次或手动同步）写下的行才有。
+#: 整行取最新等于把推送行当权威，下一次刷新就会看到一片空白——这就是 MKACG-1025。
+#:
+#: `stop_px` / `stop_status` 不在这里：止损有自己的三态取数（见 `_stop_answers`），
+#: 按「最近非空」合并会把「这一行没带止损」与「问过、没问成」压成同一个值。
+#:
+#: 成本价（`avg_px`）必须一起合并：推送行拿不到 `openAvgPx` 时把它写成 `0`，整行取最新
+#: 就会把 REST 行里的真实成本价冲成 0，于是现货卡片的投入与收益一起变成「未提供」。
+_FILLABLE_FIELDS: tuple[str, ...] = (
+    "avg_px",
+    "mark_px",
+    "upl",
+    "upl_ratio",
+    "lever",
+    "mgn_mode",
+    "liq_px",
+    "margin",
+    "notional_usd",
+    "be_px",
+    "realized_pnl",
+    "funding_fee",
+    "fee",
+)
+
+#: 逐字段往前找「最近一次非空值」的时间窗口。
+#:
+#: 完整字段来自每天一次的 REST 同步，窗口必须跨过至少一次同步；取 7 天，既能容忍
+#: 连续几天同步失败，又把每次读取扫描的行数固定在固定天数内（推送行按 5 秒一条累计，
+#: 不设上限会让读取随运行时长线性变慢）。窗口内一个值都没有时字段留空，页面显示
+#: 「未提供」——不拿更早的值冒充当前值。
+_COMPLETE_FIELD_WINDOW = timedelta(days=7)
+
+
+@dataclass(frozen=True, slots=True)
+class _SnapshotRow:
+    """一条持仓的读取结果：整行取最新一批，缺失字段逐字段取最近非空。
+
+    `mark_px_at` / `mark_px_source` 跟着提供标记价的那一行走：补进来的标记价可能来自
+    几小时前的同步行，页面据此说明价格是什么时候、从哪个来源取的，不能一律按最新
+    快照时刻算。
+    """
+
+    pos_id: str
+    inst_id: str
+    pos_side: str
+    size: Decimal
+    avg_px: Decimal
+    mark_px: Decimal | None
+    mark_px_at: datetime | None
+    mark_px_source: str | None
+    upl: Decimal | None
+    upl_ratio: Decimal | None
+    lever: Decimal | None
+    mgn_mode: str | None
+    liq_px: Decimal | None
+    margin: Decimal | None
+    notional_usd: Decimal | None
+    be_px: Decimal | None
+    realized_pnl: Decimal | None
+    funding_fee: Decimal | None
+    fee: Decimal | None
+
+
+def _merged_positions(session: Session, latest: AccountSnapshotRow) -> list[_SnapshotRow]:
+    """最近一批持仓，按字段取最近非空值。
+
+    持仓的「在不在」只看最新一批：同一 `captured_at` 的写入会删掉不在本批的行，因此
+    已平仓的持仓不会因为历史行还在窗口里而被读回来。
+
+    字段取值则往前找：最新一批多半是私有频道推送写的行，它只带少量字段，标记价、
+    保证金、名义价值只在同步行里。逐字段取最近非空，等于回答「这个字段最后一次被
+    上游告诉是什么时候、值是多少」。
+    """
+
+    rows = list(
+        session.scalars(
+            select(ExchangePositionSnapshotRow)
+            .where(ExchangePositionSnapshotRow.captured_at == latest.captured_at)
+            .order_by(ExchangePositionSnapshotRow.pos_id)
+        )
+    )
+    if not rows:
+        return []
+    filled = _newest_non_null(
+        session,
+        [row.pos_id for row in rows],
+        since=latest.captured_at - _COMPLETE_FIELD_WINDOW,
+    )
+    merged: list[_SnapshotRow] = []
+    for row in rows:
+        answers = filled.get(row.pos_id)
+        values: dict[str, object] = {name: getattr(row, name) for name in _FILLABLE_FIELDS}
+        if answers is not None:
+            for name in _FILLABLE_FIELDS:
+                if answers[name] is not None:
+                    values[name] = answers[name]
+        mark_px = values["mark_px"]
+        merged.append(
+            _SnapshotRow(
+                pos_id=row.pos_id,
+                inst_id=row.inst_id,
+                pos_side=row.pos_side,
+                size=row.size,
+                avg_px=values["avg_px"],
+                mark_px=mark_px,
+                mark_px_at=(
+                    None
+                    if mark_px is None
+                    else (answers["mark_px_at"] if answers is not None else None)
+                    or latest.captured_at
+                ),
+                mark_px_source=(
+                    None
+                    if mark_px is None
+                    else (answers["mark_px_source"] if answers is not None else None) or row.source
+                ),
+                upl=values["upl"],
+                upl_ratio=values["upl_ratio"],
+                lever=values["lever"],
+                mgn_mode=values["mgn_mode"],
+                liq_px=values["liq_px"],
+                margin=values["margin"],
+                notional_usd=values["notional_usd"],
+                be_px=values["be_px"],
+                realized_pnl=values["realized_pnl"],
+                funding_fee=values["funding_fee"],
+                fee=values["fee"],
+            )
+        )
+    return merged
+
+
+def _newest_non_null(
+    session: Session,
+    pos_ids: Sequence[str],
+    *,
+    since: datetime,
+) -> dict[str, Mapping[str, object]]:
+    """`pos_id` → 每个可空字段在 `since` 之后最近一次非空的值，外加标记价的时刻与来源。
+
+    一条语句取完所有字段：`array_agg(列 ORDER BY 时刻倒序) FILTER (列非空)` 的第一个
+    元素就是「最近一次非空」；按字段发一条语句会让一次读取变成十几条查询。
+    """
+
+    column = ExchangePositionSnapshotRow
+
+    def newest(value: object, present: object) -> object:
+        ordered = aggregate_order_by(value, column.captured_at.desc(), column.id.desc())
+        return func.array_agg(ordered).filter(present)[1]  # type: ignore[index]
+
+    def observed(name: str) -> object:
+        """这一列在这一行里算不算「上游告诉过的值」。
+
+        现货推送行在上游没给成本价时把 `avg_px` 与 `upl` / `upl_ratio` 一起写成 `0`
+        （不是 NULL）：适配层在 `openAvgPx` 缺席时按 0 落库，收益 0 只是「没有成本」的
+        算术结果，不是观测到的盈亏。因此 `avg_px` 的 0 直接当成「没给」；`upl` /
+        `upl_ratio` 的 0 只在同一行成本价已知时才当成真实的「不赚不亏」——真实盯市的
+        0 收益（合约）与占位 0（现货没有成本价）靠这一条区分开。
+        """
+
+        expression = getattr(column, name)
+        present = expression.is_not(None)
+        if name == "avg_px":
+            return and_(present, cast(expression, Numeric) != 0)
+        if name in {"upl", "upl_ratio"}:
+            return and_(
+                present,
+                or_(cast(expression, Numeric) != 0, cast(column.avg_px, Numeric) != 0),
+            )
+        return present
+
+    fields = [
+        newest(getattr(column, name), observed(name)).label(name) for name in _FILLABLE_FIELDS
+    ]
+    statement = (
+        select(
+            column.pos_id,
+            *fields,
+            newest(column.captured_at, column.mark_px.is_not(None)).label("mark_px_at"),
+            newest(column.source, column.mark_px.is_not(None)).label("mark_px_source"),
+        )
+        .where(
+            column.account_id == DEFAULT_ACCOUNT_ID,
+            column.pos_id.in_(pos_ids),
+            column.captured_at >= since,
+        )
+        .group_by(column.pos_id)
+    )
+    return {row["pos_id"]: row for row in session.execute(statement).mappings()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -1131,13 +1323,7 @@ def _position_totals(session: Session, latest: AccountSnapshotRow) -> _PositionT
     `exact=False`——「不知道有没有持仓」不能当成「没有持仓」。
     """
 
-    exchange_rows = list(
-        session.scalars(
-            select(ExchangePositionSnapshotRow).where(
-                ExchangePositionSnapshotRow.captured_at == latest.captured_at
-            )
-        )
-    )
+    exchange_rows = _merged_positions(session, latest)
     if not exchange_rows and not latest.positions_included:
         return _PositionTotals(Decimal(0), Decimal(0), Decimal(0), False, False)
 
@@ -1314,7 +1500,7 @@ def _payload_digest(snapshot: object) -> str:
 
 
 def _exchange_position_view(
-    row: ExchangePositionSnapshotRow,
+    row: _SnapshotRow,
     instrument: Instrument | None,
     stop: _StopAnswer,
 ) -> ExchangePositionView:
@@ -1805,7 +1991,7 @@ def _latest_prices(inst_ids: Sequence[str]) -> dict[str, _Quote | None]:
 
 
 def _quotes(
-    rows: Sequence[ExchangePositionSnapshotRow],
+    rows: Sequence[_SnapshotRow],
     instruments: Mapping[str, Instrument],
 ) -> dict[str, _Quote | None]:
     """持仓卡片用的价格：先查库，缺价的**现货**再读一次实时报价兜底。"""
@@ -1816,7 +2002,7 @@ def _quotes(
 
 
 def _missing_quotes(
-    rows: Sequence[ExchangePositionSnapshotRow],
+    rows: Sequence[_SnapshotRow],
     instruments: Mapping[str, Instrument],
     prices: Mapping[str, _Quote | None],
 ) -> dict[str, _Quote]:

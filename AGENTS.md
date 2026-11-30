@@ -93,12 +93,20 @@ pnpm --dir frontend lint && pnpm --dir frontend build
 
 GitHub Actions 的 CI（`.github/workflows/ci.yml`）只执行静态检查，与上面的命令一致：
 
-- `backend-static`：Python 3.12，`pip install -e ".[dev]"`，再跑 `ruff check .` 与 `ruff format --check .`。
+- `backend-static`：Python 3.12，`pip install -e ".[dev]"`，再跑 `ruff check .` 与 `ruff format --check .`，
+  以及根目录的 `make check-read-paths`（读路径守卫，见下）。
 - `frontend-static`：Node 22、pnpm 9.15.9，`pnpm install --frozen-lockfile`，再跑 `pnpm lint` 与 `pnpm typecheck`。
+
+### 读路径守卫
+
+`app/api/routes/` 是装配层，只能读库：出现 `httpx` / `OkxClient` / `OkxPrivateClient` /
+`OkxMarketData` / `create_trade_port` 即失败（`make check-read-paths`，含在 `make lint` 里）。
+写路径（同步）才允许访问上游，且必须先落库——前端拿到的每条数据都来自数据库。
 
 ## 6. 禁止事项
 
 - 禁止业务逻辑写进 `api/` 或组件里；前端不做派生计算，所有派生值由后端返回。
+- 禁止读接口直连上游：`app/api/routes/` 不得出现上游客户端，读就是读，不在读里触发同步。
 - 禁止把密钥、`.env`、真实账户凭据提交进仓库；配置只经环境变量注入。
 - 禁止用 Mock 数据伪装功能已完成；占位页面只能写「计划交付什么」，不得展示编造的业务数值。
 - 禁止生产代码里出现 mock 常量或假数据分支。

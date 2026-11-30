@@ -14,7 +14,7 @@ DB_PASSWORD ?= trading
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install test test-clean lint format verify-live db-up db-down migrate
+.PHONY: help install test test-clean lint format verify-live db-up db-down migrate check-read-paths
 
 help: ## 列出可用目标
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -28,10 +28,27 @@ test: ## 后端 pytest + 前端构建（tsc --noEmit && vite build）
 	cd $(BACKEND) && $(PYTHON) -m pytest -q
 	pnpm --dir frontend build
 
-lint: ## 后端 ruff check/format --check + 前端 eslint
+lint: check-read-paths ## 后端 ruff check/format --check + 前端 eslint + 读路径守卫
 	cd $(BACKEND) && $(PYTHON) -m ruff check .
 	cd $(BACKEND) && $(PYTHON) -m ruff format --check .
 	pnpm --dir frontend lint
+
+# 读接口只读数据库：写路径（同步）才允许访问 OKX。这条守卫让「GET 里顺手查一次上游」
+# 在 CI 上直接变红，而不是等到用户发现刷新后数据变了。判定只覆盖装配层
+# `app/api/routes/`——业务模块仍然需要访问上游，但那只能由同步入口调用。
+check-read-paths: ## 读接口不得直连上游（app/api/routes/ 出现上游客户端即失败）
+	@set +e; \
+	grep -rnE '\b(httpx|OkxClient|OkxPrivateClient|OkxMarketData|create_trade_port)\b' \
+	  $(BACKEND)/app/api/routes/; \
+	status=$$?; \
+	if [ "$$status" -eq 0 ]; then \
+	  echo "check-read-paths: 读接口不得直连上游，上面的行要改成先落库再读" >&2; \
+	  exit 1; \
+	fi; \
+	if [ "$$status" -gt 1 ]; then \
+	  echo "check-read-paths: 扫描 $(BACKEND)/app/api/routes/ 失败（grep 退出码 $$status），不放行" >&2; \
+	  exit 1; \
+	fi
 
 format: ## 后端 ruff 自动格式化（改动直接写回工作区）
 	cd $(BACKEND) && $(PYTHON) -m ruff format .

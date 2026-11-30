@@ -840,6 +840,8 @@ class StreamHub:
                 source=source,
                 snapshot=snapshot,
                 positions=positions,
+                # 推送不看写库返回的账户视图：不跟着每 5 秒算一次合并与今日盈亏。
+                include_view=False,
             )
         except Exception:
             logger.exception("推送快照写库失败")

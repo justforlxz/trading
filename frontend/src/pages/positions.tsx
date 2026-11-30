@@ -9,6 +9,7 @@ import {
   fetchPositionCards,
   mergeAccountUpdate,
   mergeCardUpdates,
+  snapshotAgeText,
   syncAccount,
   type AccountSummary,
   type EquityCurve,
@@ -109,22 +110,26 @@ export default function PositionsPage() {
     };
   }, [range, reloadToken]);
 
-  const refresh = useCallback(() => {
-    setReloadToken((token) => token + 1);
-  }, []);
-
-  const handleSync = useCallback(async () => {
+  /**
+   * 「刷新」= 后端先同步 OKX 并落库，再从库里读回来。
+   *
+   * 同步失败时不清空页面：库里上一次的快照照常显示，通知里写清它有多旧——用户在
+   * 断网时看到的仍然是最后一次成功同步的事实，而不是一片空白。
+   */
+  const handleRefresh = useCallback(async () => {
     setSyncing(true);
     setNotice(null);
     try {
       await syncAccount();
-      setReloadToken((token) => token + 1);
     } catch (reason: unknown) {
-      setNotice(`同步失败，仍显示上一次快照：${messageOf(reason, "未知错误")}`);
+      const age = snapshotAgeText(account?.captured_at ?? cards?.as_of ?? null);
+      setNotice(`同步失败，当前为 ${age}的快照：${messageOf(reason, "未知错误")}`);
     } finally {
+      // 成功与否都重读一遍库：成功时拿到刚写入的快照，失败时刷新页面其余区块。
+      setReloadToken((token) => token + 1);
       setSyncing(false);
     }
-  }, []);
+  }, [account, cards]);
 
   return (
     <>
@@ -142,11 +147,8 @@ export default function PositionsPage() {
             >
               风控通知设置
             </Button>
-            <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
-              刷新
-            </Button>
-            <Button size="sm" onClick={() => void handleSync()} disabled={syncing}>
-              {syncing ? "同步中…" : "同步 OKX"}
+            <Button size="sm" onClick={() => void handleRefresh()} disabled={syncing}>
+              {syncing ? "刷新中…" : "刷新"}
             </Button>
           </div>
         }
@@ -200,7 +202,7 @@ export default function PositionsPage() {
             </p>
           ) : mergedCards.items.length === 0 ? (
             <p className="mt-2 rounded-md border px-3 py-6 text-center text-[11px] text-muted-foreground">
-              暂无持仓。同步 OKX 后这里会列出每一条持仓。
+              暂无持仓。点「刷新」同步后这里会列出每一条持仓。
             </p>
           ) : (
             <div className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -224,7 +226,7 @@ export default function PositionsPage() {
         onClose={() => setSettingsOpen(false)}
         onSaved={(next) => {
           setRules(next);
-          refresh();
+          setReloadToken((token) => token + 1);
         }}
       />
 

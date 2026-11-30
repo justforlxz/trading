@@ -398,6 +398,8 @@ class BacktestReplayTrade(BaseModel):
     side: Literal["buy", "sell"]
     price: DecimalString
     qty: DecimalString
+    #: 这一笔成交的金额（价格 × 数量）。买卖表直接显示，前端不做乘法。
+    amount: DecimalString
 
 
 class BacktestReplayPoint(BaseModel):
@@ -409,6 +411,8 @@ class BacktestReplayPoint(BaseModel):
     equity: DecimalString
     cash: DecimalString
     position: DecimalString
+    #: 该 bar 收盘时的累计收益（净值 − 初始资金）。回放页下方那条曲线直接画它。
+    cumulative_pnl: DecimalString
     signal: Literal["BUY", "SELL", "HOLD"]
     indicators: dict[str, DecimalString | None]
 
@@ -433,6 +437,7 @@ class BacktestReplayResponse(BaseModel):
                             "equity": "10000",
                             "cash": "10000",
                             "position": "0",
+                            "cumulative_pnl": "0",
                             "signal": "HOLD",
                             "indicators": {"ma20": "98.40", "ma60": None},
                         },
@@ -443,6 +448,7 @@ class BacktestReplayResponse(BaseModel):
                             "equity": "10020",
                             "cash": "9128.37",
                             "position": "891.63",
+                            "cumulative_pnl": "20",
                             "signal": "BUY",
                             "indicators": {"ma20": "99.10", "ma60": "96.80"},
                         },
@@ -455,6 +461,7 @@ class BacktestReplayResponse(BaseModel):
                             "side": "buy",
                             "price": "101",
                             "qty": "8.63",
+                            "amount": "871.63",
                         }
                     ],
                 }
@@ -790,6 +797,40 @@ class CandleBackfillPlan(BaseModel):
     total_bars: int
     total_requests: int
     items: list[CandleBackfillInstrument]
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "bar": "1d",
+                    "data_source": "okx_spot",
+                    "start_date": "2025-11-29",
+                    "end_date": "2026-11-28",
+                    "total_bars": 365,
+                    "total_requests": 3,
+                    "items": [
+                        {
+                            "inst_id": "XAAPL-USDT",
+                            "inst_type": "SPOT",
+                            "data_source": "okx_spot",
+                            "expected_bars": 365,
+                            "cached_bars": 120,
+                            "bars_needed": 245,
+                            "requests": 3,
+                            "missing": [
+                                {
+                                    "start": "2026-04-01T16:00:00Z",
+                                    "end": "2026-11-29T00:00:00Z",
+                                }
+                            ],
+                            "earliest_available": "2025-11-29T16:00:00Z",
+                            "latest_available": "2026-03-31T16:00:00Z",
+                        }
+                    ],
+                }
+            ]
+        }
+    )
 
 
 class CandleBackfillJobItem(BaseModel):

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { PageHeading } from "../../components/layout/page-parts";
 import {
@@ -14,21 +14,27 @@ import {
   fetchBacktest,
   fetchBacktestRanking,
   fetchBacktests,
+  fetchStrategies,
+  fetchStrategyVersions,
+  type BacktestBatchResponse,
   type BacktestDataSource,
   type BacktestDetailResponse,
   type BacktestMetric,
   type BacktestRankingResponse,
   type BacktestRunSummary,
+  type StrategyVersionDetail,
 } from "../../lib/api";
+import { replayHref } from "../../lib/backtest-replay";
+import { BacktestLaunchForm } from "../strategies/backtest-launch-form";
 import { BacktestDetailPanel } from "./backtest-detail";
 import { BacktestHistoryPanel } from "./backtest-history";
 import { BacktestRankingPanel } from "./backtest-ranking";
 
 /**
- * 回测页：排名 → 历史结果 → 单条结果。
+ * 回测页：发起回测 → 排名 → 历史结果 → 单条结果。
  *
- * 页面只负责取数与组织交互：指标、逐腿贡献、净敞口都由后端算好返回，前端不做派生计算，
- * 也不给任何一条结果贴「最优」标签。
+ * 入口是「策略与回测」页共用的 `BacktestLaunchForm`（版本、标的、区间、周期与回填成本预览），
+ * 发起后直接进回放页。指标、逐腿贡献、净敞口都由后端算好返回，前端不做派生计算。
  */
 export default function BacktestsPage() {
   const [dataSource, setDataSource] = useState<BacktestDataSource>("okx_spot");
@@ -38,8 +44,11 @@ export default function BacktestsPage() {
   const [ranking, setRanking] = useState<BacktestRankingResponse | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [detail, setDetail] = useState<BacktestDetailResponse | null>(null);
+  const [versions, setVersions] = useState<StrategyVersionDetail[]>([]);
+  const [versionsError, setVersionsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const queryRunId = searchParams.get("run");
 
   const reload = useCallback(
@@ -63,6 +72,31 @@ export default function BacktestsPage() {
       active = false;
     };
   }, [dataSource, metric, reload]);
+
+  // 入口要按策略版本的周期过滤，因此先把每个策略的版本目录取全；策略数量是个位数，
+  // 这是本页唯一的多请求来源，且只在进入页面时发生一次。
+  useEffect(() => {
+    let active = true;
+    fetchStrategies()
+      .then((listing) =>
+        Promise.all(
+          listing.items.map((strategy) =>
+            fetchStrategyVersions(strategy.id).then((page) => page.items),
+          ),
+        ),
+      )
+      .then((pages) => {
+        if (active) setVersions(pages.flat());
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setVersionsError(reason instanceof Error ? reason.message : "策略版本加载失败");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const openDetail = useCallback((runId: string) => {
     setError(null);
@@ -97,12 +131,18 @@ export default function BacktestsPage() {
       });
   };
 
+  const launched = (batch: BacktestBatchResponse) => {
+    void reload(dataSource, metric).catch(() => undefined);
+    // 一批回测按标的分成多条运行，回放页按这批运行标识打开，标题行右侧可以逐个切换。
+    navigate(replayHref(batch.run_ids));
+  };
+
   return (
     <>
       <PageHeading
         eyebrow="Backtests"
         title="回测"
-        description="查看已保存的回测结果：按指标排序、按标的逐条打开，数值全部来自后端。按策略版本发起回测在 B7 交付。"
+        description="选策略版本、标的与区间发起回测，发起后直接进 K 线回放；下面的排行与历史结果按数据源分开查看，数值全部来自后端。"
       />
 
       {error ? (
@@ -123,21 +163,38 @@ export default function BacktestsPage() {
             <option value="okx_swap">OKX 永续（okx_swap）</option>
             <option value="okx">未区分形态的旧数据（okx）</option>
           </select>
-          <span className="text-xs text-muted-foreground">只影响读取哪些已保存的结果，不做跨源聚合。</span>
+          <span className="text-xs text-muted-foreground">
+            只影响读取哪些已保存的结果，不做跨源聚合。
+          </span>
         </label>
 
         <Card>
           <CardHeader>
             <CardTitle>发起回测</CardTitle>
             <CardDescription>
-              旧策略实例接口已由 B6 删除；按策略版本发起的回测在 B7 与 S4-3 交付。历史结果、
-              排名与单条详情仍可查看。
+              标的多选、时间范围五档或自定义天数；周期按范围推荐、可手动改，改后立刻显示要补多少根
+              K 线。数据不足的标的在勾选处直接标注最早可用时间。
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <p className="text-sm text-muted-foreground">
-              当前页只读：不能新建回测，已保存的结果不受影响。
-            </p>
+            {versionsError !== null ? (
+              <p className="text-sm text-destructive">{versionsError}</p>
+            ) : versions.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                还没有可发起回测的策略版本。先在{" "}
+                <Link to="/strategies" className="underline underline-offset-4">
+                  策略与回测
+                </Link>{" "}
+                里建一个。
+              </p>
+            ) : (
+              <BacktestLaunchForm
+                versions={versions}
+                runSource={dataSource}
+                onRunSourceChange={setDataSource}
+                onLaunched={launched}
+              />
+            )}
           </CardContent>
         </Card>
 

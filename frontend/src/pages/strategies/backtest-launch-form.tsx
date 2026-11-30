@@ -1,13 +1,28 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 import { Button } from "../../components/ui/button";
 import {
   createBacktest,
+  planCandleBackfill,
   type BacktestBatchResponse,
   type BacktestCosts,
   type BacktestDataSource,
+  type CandleBackfillPlan,
   type StrategyVersionDetail,
 } from "../../lib/api";
+import {
+  BAR_CHOICES,
+  RANGE_PRESETS,
+  availabilityNote,
+  normaliseDays,
+  planCostText,
+  planItemOf,
+  planSummary,
+  rangeWindow,
+  recommendedBar,
+  sharedDataSource,
+  type BackfillBar,
+} from "../../lib/backtest-entry";
 import {
   BACKTEST_DATA_SOURCE_OPTIONS,
   EXECUTION_MODEL_OPTIONS,
@@ -20,10 +35,12 @@ import { cn } from "../../lib/utils";
 const INPUT_CLASS =
   "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const LABEL_CLASS = "space-y-1.5 text-sm";
+const CHIP_CLASS = "rounded-full border px-3 py-1 text-xs transition-colors";
+
+/** 默认区间：1 月。周期随之推荐为 1 小时，是策略版本最常见的周期。 */
+const DEFAULT_DAYS = 30;
 
 type LaunchFields = {
-  startDate: string;
-  endDate: string;
   initialCapital: string;
   positionSize: string;
   maxPositionPct: string;
@@ -35,8 +52,6 @@ type LaunchFields = {
 
 function launchFieldsFrom(): LaunchFields {
   return {
-    startDate: "",
-    endDate: "",
     initialCapital: "",
     positionSize: "",
     maxPositionPct: "",
@@ -71,7 +86,7 @@ export type BacktestLaunchFormProps = {
   runSource: BacktestDataSource;
   onRunSourceChange: (source: BacktestDataSource) => void;
   onLaunched: (batch: BacktestBatchResponse) => void;
-  /** 详情页固定为当前标的；策略页不传，按版本标的集合勾选。 */
+  /** 详情页固定为当前标的；策略页与回测页不传，按版本标的集合勾选。 */
   lockedInstrumentId?: string;
   /** 策略页显示「N 条该策略回测记录」；详情页没有该列表，不传。 */
   runCount?: number;
@@ -80,9 +95,14 @@ export type BacktestLaunchFormProps = {
 };
 
 /**
- * 策略页与标的详情页共用的回测发起表单。
+ * 回测入口：策略版本 + 标的多选 + 区间五档（含自定义天数）+ 周期（按区间推荐、可手动改）
+ * 与回填成本预览。策略页、标的详情页与回测页共用这一个入口。
  *
- * 只提交接口需要的输入；收益、回撤、交易数等派生值由后端返回，这里不做计算。
+ * 只提交接口需要的输入；回填根数、上游次数与「最早可用时间」全部来自
+ * `POST /api/backtests/candle-plans`，收益、回撤等派生值由后端返回，这里不做计算。
+ *
+ * 周期与版本必须一致（后端硬性校验），因此周期选择决定「可选哪些版本」：没有该周期
+ * 版本的档位是禁用的，而不是让用户点下去再收到 400。
  */
 export function BacktestLaunchForm({
   versions,
@@ -92,27 +112,40 @@ export function BacktestLaunchForm({
   onLaunched,
   lockedInstrumentId,
   runCount,
-  dataSourceLabel = "数据源（发起与记录筛选共用）",
+  dataSourceLabel = "数据源（筛选历史记录；发起时按标的类别解析）",
   submitLabel = "发起回测",
 }: BacktestLaunchFormProps) {
+  const [days, setDays] = useState(DEFAULT_DAYS);
+  const [customDays, setCustomDays] = useState("");
+  const [bar, setBar] = useState<BackfillBar>(recommendedBar(DEFAULT_DAYS));
   const [versionId, setVersionId] = useState(initialVersionId ?? versions[0]?.version_id ?? "");
   const [selectedInstruments, setSelectedInstruments] = useState<string[]>([]);
   const [fields, setFields] = useState<LaunchFields>(launchFieldsFrom);
+  const [plan, setPlan] = useState<CandleBackfillPlan | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const version = versions.find((item) => item.version_id === versionId) ?? null;
+  // 区间只按「今天」换算一次：同一次填写里区间不该在半夜跳一天。
+  const today = useMemo(() => new Date(), []);
+  const window = rangeWindow(days, today);
+  const recommended = recommendedBar(days);
+
+  const versionsForBar = versions.filter((item) => item.timeframe === bar);
+  const version = versionsForBar.find((item) => item.version_id === versionId) ?? null;
 
   useEffect(() => {
+    const candidates = versions.filter((item) => item.timeframe === bar);
     setVersionId((current) => {
-      if (initialVersionId && versions.some((item) => item.version_id === initialVersionId)) {
+      if (initialVersionId && candidates.some((item) => item.version_id === initialVersionId)) {
         return initialVersionId;
       }
-      if (versions.some((item) => item.version_id === current)) return current;
-      return versions[0]?.version_id ?? "";
+      if (candidates.some((item) => item.version_id === current)) return current;
+      return candidates[0]?.version_id ?? "";
     });
-  }, [initialVersionId, versions]);
+  }, [initialVersionId, versions, bar]);
 
   useEffect(() => {
     setSelectedInstruments(
@@ -123,6 +156,40 @@ export function BacktestLaunchForm({
           : [...version.instrument_ids],
     );
   }, [version, lockedInstrumentId]);
+
+  useEffect(() => {
+    if (selectedInstruments.length === 0) {
+      setPlan(null);
+      setPlanError(null);
+      return;
+    }
+    let active = true;
+    setPlanLoading(true);
+    planCandleBackfill({
+      instrument_ids: selectedInstruments,
+      bar,
+      start_date: window.startDate,
+      end_date: window.endDate,
+      // `okx` 让后端按标的类别解析成 okx_spot / okx_swap：预览要报的是真实要读的那份行情。
+      data_source: "okx",
+    })
+      .then((value) => {
+        if (!active) return;
+        setPlan(value);
+        setPlanError(null);
+      })
+      .catch((reason: unknown) => {
+        if (!active) return;
+        setPlan(null);
+        setPlanError(messageOf(reason, "回填计划读取失败"));
+      })
+      .finally(() => {
+        if (active) setPlanLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedInstruments, bar, window.startDate, window.endDate]);
 
   const update = (patch: Partial<LaunchFields>) =>
     setFields((current) => ({ ...current, ...patch }));
@@ -135,15 +202,32 @@ export function BacktestLaunchForm({
       checked ? [...current, instId] : current.filter((item) => item !== instId),
     );
 
+  /** 区间变了就让周期跟着推荐走；没有该周期的版本时保留当前选择，不把用户扔进空档位。 */
+  const chooseDays = (next: number) => {
+    const span = normaliseDays(next);
+    setDays(span);
+    const suggested = recommendedBar(span);
+    if (versions.some((item) => item.timeframe === suggested)) setBar(suggested);
+  };
+
+  const chooseCustomDays = (raw: string) => {
+    setCustomDays(raw);
+    const parsed = Number(raw);
+    if (raw.trim() === "" || !Number.isFinite(parsed) || parsed < 1) return;
+    chooseDays(parsed);
+  };
+
   const instrumentReady =
     version !== null &&
     (lockedInstrumentId === undefined || version.instrument_ids.includes(lockedInstrumentId));
 
+  /** 一次回测只允许一个数据源：标的跨现货与永续时，计划给不出共同来源。 */
+  const launchSource = plan === null ? null : sharedDataSource(plan);
+
   const ready =
     instrumentReady &&
     selectedInstruments.length > 0 &&
-    fields.startDate !== "" &&
-    fields.endDate !== "" &&
+    launchSource !== null &&
     fields.initialCapital.trim() !== "" &&
     fields.positionSize.trim() !== "" &&
     fields.maxPositionPct.trim() !== "" &&
@@ -155,7 +239,7 @@ export function BacktestLaunchForm({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!ready || version === null || busy) return;
+    if (!ready || version === null || launchSource === null || busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -164,8 +248,8 @@ export function BacktestLaunchForm({
         strategy_version_id: version.version_id,
         targets: { mode: "list", inst_ids: selectedInstruments, group: null },
         bar: version.timeframe,
-        start_date: fields.startDate,
-        end_date: fields.endDate,
+        start_date: window.startDate,
+        end_date: window.endDate,
         initial_capital: fields.initialCapital.trim(),
         quote_currency: fields.quoteCurrency.trim(),
         position_size: fields.positionSize.trim(),
@@ -173,7 +257,7 @@ export function BacktestLaunchForm({
         costs: fields.costs,
         funding_enabled: fields.fundingEnabled,
         execution_model: fields.executionModel,
-        data_source: runSource,
+        data_source: launchSource,
       });
       setNotice(
         `已创建 ${batch.run_ids.length} 条回测记录；等权组合净值由接口返回，页面不做二次计算。`,
@@ -193,16 +277,20 @@ export function BacktestLaunchForm({
 
       <div className="grid gap-4 sm:grid-cols-2">
         <label className={LABEL_CLASS}>
-          <span className="text-muted-foreground">策略版本</span>
+          <span className="text-muted-foreground">策略版本（周期 {bar}）</span>
           <select
             className={INPUT_CLASS}
             value={versionId}
             onChange={(event) => setVersionId(event.target.value)}
+            disabled={versionsForBar.length === 0}
           >
-            {versions.map((item) => (
+            {versionsForBar.length === 0 ? (
+              <option value="">该周期没有策略版本</option>
+            ) : null}
+            {versionsForBar.map((item) => (
               <option key={item.version_id} value={item.version_id}>
-                {versionLabel(item.version)} · {item.timeframe} ·{" "}
-                {directionLabel(item.direction)} · {item.version_id}
+                {versionLabel(item.version)} · {item.timeframe} · {directionLabel(item.direction)} ·{" "}
+                {item.version_id}
               </option>
             ))}
           </select>
@@ -224,6 +312,83 @@ export function BacktestLaunchForm({
       </div>
 
       <fieldset className="space-y-2">
+        <legend className="text-sm text-muted-foreground">时间范围</legend>
+        <div className="flex flex-wrap items-center gap-2">
+          {RANGE_PRESETS.map((preset) => (
+            <button
+              key={preset.key}
+              type="button"
+              aria-pressed={days === preset.days}
+              onClick={() => {
+                setCustomDays("");
+                chooseDays(preset.days);
+              }}
+              className={cn(
+                CHIP_CLASS,
+                days === preset.days
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+              )}
+            >
+              {preset.label}
+            </button>
+          ))}
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>自定义</span>
+            <input
+              className="h-8 w-20 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              inputMode="numeric"
+              value={customDays}
+              placeholder={String(days)}
+              aria-label="自定义天数"
+              onChange={(event) => chooseCustomDays(event.target.value)}
+            />
+            <span>天</span>
+          </label>
+        </div>
+        <p className="text-xs text-muted-foreground" data-testid="backtest-window">
+          {window.startDate} ~ {window.endDate}（含首含尾共 {days} 天，UTC 业务日）
+        </p>
+      </fieldset>
+
+      <fieldset className="space-y-2">
+        <legend className="text-sm text-muted-foreground">周期</legend>
+        <div className="flex flex-wrap items-center gap-2">
+          {BAR_CHOICES.map((choice) => {
+            const available = versions.some((item) => item.timeframe === choice.value);
+            const selected = bar === choice.value;
+            return (
+              <button
+                key={choice.value}
+                type="button"
+                aria-pressed={selected}
+                disabled={!available}
+                title={available ? undefined : "没有该周期的策略版本"}
+                onClick={() => setBar(choice.value)}
+                className={cn(
+                  CHIP_CLASS,
+                  selected
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                  available ? null : "opacity-50",
+                )}
+              >
+                {choice.label}
+                {choice.value === recommended ? (
+                  <span className="ml-1 text-[10px] text-sky-700 dark:text-sky-300">推荐</span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {versions.length === 0
+            ? "还没有策略版本；先在「策略与回测」里建一个。"
+            : `区间 ${days} 天推荐 ${recommended}；周期必须与策略版本一致，没有该周期版本的档位不可选。`}
+        </p>
+      </fieldset>
+
+      <fieldset className="space-y-2">
         <legend className="text-sm text-muted-foreground">回测标的</legend>
         {lockedInstrumentId ? (
           <p className="text-sm text-muted-foreground">
@@ -236,47 +401,54 @@ export function BacktestLaunchForm({
           </p>
         ) : (
           <ul className="flex flex-wrap gap-2">
-            {version.instrument_ids.map((instId) => (
-              <li key={instId}>
-                <label className="flex items-center gap-2 rounded-full border px-3 py-1 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={selectedInstruments.includes(instId)}
-                    onChange={(event) => toggleInstrument(instId, event.target.checked)}
-                  />
-                  <span className="font-mono">{instId}</span>
-                </label>
-              </li>
-            ))}
+            {version.instrument_ids.map((instId) => {
+              const item = plan === null ? null : planItemOf(plan, instId);
+              return (
+                <li key={instId}>
+                  <label className="flex items-center gap-2 rounded-full border px-3 py-1 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={selectedInstruments.includes(instId)}
+                      onChange={(event) => toggleInstrument(instId, event.target.checked)}
+                    />
+                    <span className="font-mono">{instId}</span>
+                    {item === null ? null : (
+                      <span
+                        className={cn(
+                          "text-[11px]",
+                          item.bars_needed === 0
+                            ? "text-muted-foreground"
+                            : "text-amber-700 dark:text-amber-400",
+                        )}
+                        data-testid={`availability-${instId}`}
+                      >
+                        {availabilityNote(item)}
+                      </span>
+                    )}
+                  </label>
+                </li>
+              );
+            })}
           </ul>
         )}
         {lockedInstrumentId && !instrumentReady ? (
           <p className="text-sm text-destructive">该策略版本不包含当前标的，请选择其他版本。</p>
         ) : null}
+        <p className="text-xs" data-testid="backtest-plan-cost">
+          {planLoading
+            ? "正在计算回填成本…"
+            : planError !== null
+              ? `回填计划读取失败：${planError}`
+              : plan === null
+                ? "勾选标的后显示回填成本。"
+                : planCostText(planSummary(plan))}
+        </p>
+        {plan !== null && launchSource === null ? (
+          <p className="text-sm text-destructive">
+            所选标的跨现货与永续两类，一次回测只允许一个数据源；请分开跑。
+          </p>
+        ) : null}
       </fieldset>
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        <label className={LABEL_CLASS}>
-          <span className="text-muted-foreground">开始日期</span>
-          <input
-            type="date"
-            className={INPUT_CLASS}
-            value={fields.startDate}
-            onChange={(event) => update({ startDate: event.target.value })}
-            required
-          />
-        </label>
-        <label className={LABEL_CLASS}>
-          <span className="text-muted-foreground">结束日期</span>
-          <input
-            type="date"
-            className={INPUT_CLASS}
-            value={fields.endDate}
-            onChange={(event) => update({ endDate: event.target.value })}
-            required
-          />
-        </label>
-      </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
         <label className={LABEL_CLASS}>
@@ -394,7 +566,7 @@ export function BacktestLaunchForm({
         将使用{" "}
         {version === null
           ? "（尚未选择版本）"
-          : `${versionLabel(version.version)}（${version.version_id}），周期 ${version.timeframe}，区间 ${fields.startDate || "（未填开始日期）"} ~ ${fields.endDate || "（未填结束日期）"}，数据源 ${runSource}`}
+          : `${versionLabel(version.version)}（${version.version_id}），周期 ${version.timeframe}，区间 ${window.startDate} ~ ${window.endDate}，数据源 ${launchSource ?? "（按标的类别解析）"}`}
         。该描述与提交的请求一致，便于回看时确认用的是哪一版。
       </p>
 

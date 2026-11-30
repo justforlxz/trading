@@ -912,3 +912,32 @@ def test_legacy_okx_source_points_at_the_stored_source(client: TestClient) -> No
     assert "请把数据源改成 okx_spot" in detail
     assert "缺 0 根" not in detail, "不能一边说「没有缺口」一边拒绝"
     assert "candle-backfills" not in detail, "回填不会写 okx，给出的下一步必须有效"
+
+
+def test_replay_cumulative_pnl_is_the_equity_minus_the_initial_capital(
+    client: TestClient, version_id: str
+) -> None:
+    """回放页下方那条曲线直接用后端算的累计收益：与「净值 − 初始资金」逐点相等。
+
+    页面不做这个减法（前端不做派生计算），因此这条等式必须由接口自己满足。
+    """
+
+    summary = run_single(client, version_id)
+    detail = client.get(f"/api/backtests/{summary['run_id']}").json()
+    replay = client.get(f"/api/backtests/{summary['run_id']}/replay").json()
+
+    initial = Decimal(detail["run"]["metrics"]["initial_capital"])
+    expected = [Decimal(item["equity"]) - initial for item in replay["points"]]
+    assert [Decimal(item["cumulative_pnl"]) for item in replay["points"]] == expected
+    assert Decimal(replay["points"][0]["cumulative_pnl"]) == Decimal(0)
+
+
+def test_replay_trade_events_carry_the_fill_amount(client: TestClient, version_id: str) -> None:
+    """买卖表的「金额」列来自接口：等于该笔成交的价格 × 数量，前端不做乘法。"""
+
+    summary = run_single(client, version_id)
+    replay = client.get(f"/api/backtests/{summary['run_id']}/replay").json()
+
+    assert replay["trades"]
+    for event in replay["trades"]:
+        assert Decimal(event["amount"]) == Decimal(event["price"]) * Decimal(event["qty"])

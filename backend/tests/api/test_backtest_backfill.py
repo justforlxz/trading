@@ -290,3 +290,47 @@ def test_plan_reports_cached_range_and_earliest_bar_for_a_partial_cache(
     assert item["latest_available"] == "2025-11-01T16:00:00Z"
     assert [window["start"] for window in item["missing"]] == ["2025-11-02T16:00:00Z"]
     assert [window["end"] for window in item["missing"]] == ["2026-11-01T00:00:00Z"]
+
+
+def test_plan_only_endpoint_matches_the_accepted_plan_and_touches_no_upstream(
+    backfill_client: TestClient, history_calls: list[int]
+) -> None:
+    """预览与受理用同一套计划：根数、请求数、来源逐项相同，且预览不起任务、不打上游。"""
+
+    planned = backfill_client.post("/api/backtests/candle-plans", json=backfill_body())
+    assert planned.status_code == 200, planned.text
+    body = planned.json()
+    assert body["total_bars"] == EXPECTED_DAILY_BARS * len(SPOT_INSTRUMENTS)
+    assert body["total_requests"] == EXPECTED_PAGES_PER_INSTRUMENT * len(SPOT_INSTRUMENTS)
+    assert [item["bars_needed"] for item in body["items"]] == [EXPECTED_DAILY_BARS] * len(
+        SPOT_INSTRUMENTS
+    )
+    assert {item["data_source"] for item in body["items"]} == {SPOT_SOURCE}
+    # 预览是读动作：没有上游请求，库里也没有多出一根。
+    assert history_calls == [0]
+    assert stored_bars("XAAPL-USDT", "1d", SPOT_SOURCE) == 0
+
+    accepted = backfill_client.post("/api/backtests/candle-backfills", json=backfill_body())
+    assert accepted.status_code == 202, accepted.text
+    assert accepted.json()["plan"] == body
+
+
+def test_plan_only_endpoint_does_not_need_a_backfill_queue(client: TestClient) -> None:
+    """没有回填队列的进程也能算成本：预览不依赖受理侧的后台任务。"""
+
+    sync_instruments([_spot_ref(inst_id) for inst_id in SPOT_INSTRUMENTS])
+    planned = client.post("/api/backtests/candle-plans", json=backfill_body())
+
+    assert planned.status_code == 200, planned.text
+    assert planned.json()["total_bars"] == EXPECTED_DAILY_BARS * len(SPOT_INSTRUMENTS)
+
+
+def test_plan_only_endpoint_rejects_an_unknown_instrument(client: TestClient) -> None:
+    """不认识的标的明确报错，不猜、不跳过：跳过了用户会以为「已经补齐」。"""
+
+    planned = client.post(
+        "/api/backtests/candle-plans", json=backfill_body(instrument_ids=["NOPE-USDT"])
+    )
+
+    assert planned.status_code == 400, planned.text
+    assert "未找到标的" in planned.json()["detail"]

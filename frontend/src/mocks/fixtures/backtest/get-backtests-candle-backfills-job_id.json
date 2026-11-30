@@ -1,0 +1,20 @@
+{
+  "bar": "1d",
+  "created_at": "2026-11-29T07:20:00Z",
+  "data_source": "okx_spot",
+  "done_requests": 2,
+  "end_date": "2026-11-28",
+  "items": [
+    {
+      "bars_needed": 365,
+      "inst_id": "XAAPL-USDT",
+      "requests": 4,
+      "status": "running"
+    }
+  ],
+  "job_id": "cb_0001",
+  "start_date": "2025-11-29",
+  "status": "running",
+  "total_bars": 365,
+  "total_requests": 4
+}

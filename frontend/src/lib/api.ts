@@ -94,6 +94,9 @@ export type BacktestBatchResponse = components["schemas"]["BacktestBatchResponse
 export type BacktestTargets = components["schemas"]["BacktestTargets"];
 export type BacktestCosts = components["schemas"]["BacktestCosts"];
 export type BacktestMetrics = components["schemas"]["BacktestMetrics"];
+export type CandleBackfillPlan = components["schemas"]["CandleBackfillPlan"];
+export type CandleBackfillInstrument = CandleBackfillPlan["items"][number];
+export type CandleBackfillRequest = components["schemas"]["CandleBackfillRequest"];
 export type SettingsResponse = components["schemas"]["SettingsResponse"];
 export type SettingsUpdateRequest = components["schemas"]["SettingsUpdateRequest"];
 export type DisplaySettings = SettingsResponse["display"];
@@ -376,6 +379,17 @@ export function fetchInstrumentStrategies(
 /** 发起一次批量回测：每个被选中的标的各落一条运行，同时返回等权组合净值。 */
 export function createBacktest(body: BacktestRequest): Promise<BacktestBatchResponse> {
   return send<BacktestBatchResponse>("/backtests", "POST", body);
+}
+
+/**
+ * 只算「要补哪些 K 线、要打几次上游」，不起回填任务。
+ *
+ * 回测入口在用户改区间或周期时用它即时显示成本：预览是读动作，重复调用不该写库。
+ */
+export function planCandleBackfill(
+  body: CandleBackfillRequest,
+): Promise<CandleBackfillPlan> {
+  return send<CandleBackfillPlan>("/backtests/candle-plans", "POST", body);
 }
 
 /** 该数据源的历史回测，新到旧。数据源必填，不做跨源聚合。 */

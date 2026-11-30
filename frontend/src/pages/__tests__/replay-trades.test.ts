@@ -1,0 +1,106 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { describe, expect, it } from "vitest";
+
+import type { FillRow } from "../../lib/backtest-replay";
+import { ReplayTradesTable } from "../backtests/replay-trades";
+
+const BUY: FillRow = {
+  key: "tr-1-entry",
+  index: 3,
+  time: "2026-11-05 08:00",
+  side: "buy",
+  sideLabel: "买入",
+  price: "101",
+  qty: "8.63",
+  amount: "871.63",
+  pnl: null,
+  fee: null,
+  future: false,
+};
+
+const SELL: FillRow = {
+  key: "tr-1-exit",
+  index: 9,
+  time: "2026-11-09 16:00",
+  side: "sell",
+  sideLabel: "卖出",
+  price: "103",
+  qty: "8.63",
+  amount: "888.89",
+  pnl: "17.26",
+  fee: "0.87",
+  future: true,
+};
+
+function render(cursor = 3, rows: FillRow[] = [BUY, SELL]): string {
+  return renderToStaticMarkup(
+    createElement(ReplayTradesTable, {
+      rows,
+      instId: "XAAPL-USDT",
+      cursor,
+      onSelect: () => undefined,
+    }),
+  );
+}
+
+describe("买卖表", () => {
+  it("列齐全且按契约顺序排列", () => {
+    const html = render();
+    const headers = [...html.matchAll(/<th[^>]*>([^<]+)<\/th>/g)].map((match) => match[1]);
+
+    expect(headers).toEqual([
+      "时间",
+      "标的",
+      "方向",
+      "价格",
+      "数量",
+      "金额",
+      "盈亏",
+      "手续费",
+    ]);
+  });
+
+  it("行高 41px、单元格内边距 10px 12px、垂直居中、数字不换行", () => {
+    const html = render();
+
+    expect(html).toContain('style="height:41px;cursor:pointer"');
+    expect(html).toContain("padding:10px 12px");
+    expect(html).toContain("vertical-align:middle");
+    expect(html).toContain("white-space:nowrap");
+    // 数据行数 = 表头之外的两个 tr。
+    expect(html.match(/style="height:41px/g) ?? []).toHaveLength(2);
+  });
+
+  it("未发生的成交整行暗色，并带上跳转用的下标", () => {
+    const html = render();
+
+    expect(html).toContain('data-future="0"');
+    expect(html).toContain('data-future="1"');
+    expect(html).toContain('data-index="3"');
+    expect(html).toContain('data-index="9"');
+    expect(html).toContain("opacity-50");
+    expect(html).toContain("跳到第 10 根");
+  });
+
+  it("盈亏与手续费只在平仓行显示，开仓行写破折号", () => {
+    const html = render();
+
+    expect(html).toContain("871.63");
+    expect(html).toContain("17.26");
+    expect(html).toContain("0.87");
+    // 开仓行的盈亏列是破折号，卖出行的盈亏是正数。
+    expect(html.match(/—/g) ?? []).toHaveLength(2);
+    expect(html).toContain("共 2 笔，已发生 1 笔");
+  });
+
+  it("没有成交时给出明确的空行，而不是空白表格", () => {
+    const html = render(0, []);
+
+    expect(html).toContain("这次回测没有成交。");
+    // React 的 SSR 输出保留 `colSpan` 的驼峰写法，所以按不区分大小写匹配。
+    expect(html).toMatch(/colspan="8"/i);
+    expect(html).toContain("共 0 笔，已发生 0 笔");
+  });
+});

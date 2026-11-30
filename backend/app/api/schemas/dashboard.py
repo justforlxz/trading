@@ -328,7 +328,7 @@ _EXAMPLE: dict[str, object] = {
             "net_notional": "1851.36",
             "gross_notional": "1851.36",
             "margin_usage_pct": "45.36",
-            "margin_usage_basis": "margin_ratio",
+            "margin_usage_basis": "position_margin",
             "position_count": 1,
             "near_stop_count": 0,
             "high_leverage_count": 0,

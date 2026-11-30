@@ -1104,6 +1104,11 @@ def _exchange_position_from_view(view: ExchangePositionView) -> ExchangePosition
         mgn_mode=view.mgn_mode,
         liq_px=view.liq_px,
         margin=view.margin,
+        notional_usd=view.notional_usd,
+        be_px=view.be_px,
+        realized_pnl=view.realized_pnl,
+        funding_fee=view.funding_fee,
+        fee=view.fee,
     )
 
 
@@ -1164,6 +1169,13 @@ def _position_payload(view: ExchangePositionView) -> dict[str, Any]:
         "mgn_mode": view.mgn_mode,
         "liq_px": _decimal_text(view.liq_px),
         "margin": _decimal_text(view.margin),
+        # 上游持仓接口的原值：推送与 REST 写库用同一份字段集合，推送不带就会把
+        # 这几列覆盖成空。
+        "notional_usd": _decimal_text(view.notional_usd),
+        "be_px": _decimal_text(view.be_px),
+        "realized_pnl": _decimal_text(view.realized_pnl),
+        "funding_fee": _decimal_text(view.funding_fee),
+        "fee": _decimal_text(view.fee),
     }
 
 

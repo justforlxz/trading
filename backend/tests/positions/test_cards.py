@@ -22,7 +22,7 @@ from app.positions import (
     record_exchange_snapshot,
 )
 from tests.api.conftest import seed_daily
-from tests.exchange.conftest import SWAP_INSTRUMENT
+from tests.exchange.conftest import SPOT_INSTRUMENT, SWAP_INSTRUMENT
 
 CAPTURED_AT = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 #: 推送行自己的时刻：比 REST 行晚 5 秒，与生产里「推送每 5 秒、同步每 5 分钟」一致。
@@ -51,6 +51,14 @@ def _position(
     mark_px: str | None = "231.42",
     upl: str | None = "10",
     lever: str | None = "3",
+    #: 上游 `margin`：逐仓给值，全仓为空；`None` 表示这一行没有该字段。
+    margin: str | None = "604.80",
+    #: 上游 `notionalUsd` / `bePx` / `realizedPnl` / `fundingFee` / `fee`。
+    notional_usd: str | None = None,
+    be_px: str | None = None,
+    realized_pnl: str | None = None,
+    funding_fee: str | None = None,
+    fee: str | None = None,
 ) -> ExchangePosition:
     return ExchangePosition(
         pos_id=pos_id,
@@ -64,7 +72,12 @@ def _position(
         lever=None if lever in (None, "") else Decimal(lever),
         mgn_mode="isolated",
         liq_px=None,
-        margin=Decimal("0"),
+        margin=None if margin is None else Decimal(margin),
+        notional_usd=None if notional_usd is None else Decimal(notional_usd),
+        be_px=None if be_px is None else Decimal(be_px),
+        realized_pnl=None if realized_pnl is None else Decimal(realized_pnl),
+        funding_fee=None if funding_fee is None else Decimal(funding_fee),
+        fee=None if fee is None else Decimal(fee),
     )
 
 
@@ -147,8 +160,32 @@ def test_card_without_market_data_is_kept_with_null_numbers(client: TestClient) 
     pending = cards["pos-no-quote"]
     assert pending.mark_px is None
     assert pending.upl is None
-    assert pending.notional is None
-    assert pending.weight_pct is None
+    # 投入来自上游保证金，不依赖行情：没有价格也照样给得出来。
+    assert pending.cost == Decimal("604.80")
+
+
+def test_card_carries_the_upstream_break_even_and_fee_fields(client: TestClient) -> None:
+    """AC11 / AC12：保本价、已实现盈亏、资金费与手续费原样进卡片；现货卡片没有它们。"""
+
+    sync_instruments(parse_instruments([SWAP_INSTRUMENT]))
+    _write(
+        [
+            _position(
+                "pos-swap",
+                be_px="268.28626814038853",
+                realized_pnl="48.46809575530198",
+                funding_fee="-4.290873466077551",
+                fee="-1.41066032",
+            )
+        ]
+    )
+
+    card = position_cards().items[0]
+
+    assert card.be_px == Decimal("268.28626814038853")
+    assert card.realized_pnl == Decimal("48.46809575530198")
+    assert card.funding_fee == Decimal("-4.290873466077551")
+    assert card.fee == Decimal("-1.41066032")
 
 
 def test_stop_states_reach_the_cards(client: TestClient) -> None:
@@ -273,14 +310,15 @@ def test_exchange_positions_view_reads_the_same_stop_answer(client: TestClient) 
     assert item.stop_status == "none"
 
 
-def test_weight_is_relative_to_the_known_gross(client: TestClient) -> None:
+def test_cost_is_the_swap_margin(client: TestClient) -> None:
+    """合约的「投入」是保证金（上游 `margin`），不是名义价值。"""
+
     sync_instruments(parse_instruments([SWAP_INSTRUMENT]))
     _write([_position("pos-1", size="8")])
 
     card = position_cards().items[0]
 
-    assert card.notional == Decimal("1851.36")
-    assert card.weight_pct == Decimal("100")
+    assert card.cost == Decimal("604.80")
 
 
 def test_push_without_stop_data_keeps_the_synced_stop_state(client: TestClient) -> None:
@@ -333,38 +371,71 @@ def test_push_without_stop_data_keeps_a_confirmed_stop_price(client: TestClient)
     assert card.mark_px == Decimal("232.00")
 
 
-def test_spot_position_occupies_margin_at_one_times(client: TestClient) -> None:
-    """现货没有杠杆不等于不占保证金：全额买入，占用就是名义本身。
+def test_used_margin_comes_from_the_position_margin_field(client: TestClient) -> None:
+    """AC9：已用保证金取上游各持仓的 `margin`，不是 `Σ(名义 ÷ 杠杆)`。
 
-    跳过多倍数字：一条名义 500、`lever` 为空的现货持仓，权益 1000 时占用率应当是
-    50%，而不是 0%（把它当成「杠杆未知」而跳过）或 `≥0%`。
+    这条持仓上游 `margin` 是 604.80，本地按名义折算会得到 1851.36 ÷ 3 = 617.12；
+    真实账户上两者差 9.06（169.10 vs 160.04），页面会与 OKX 对不上。
     """
 
     sync_instruments(parse_instruments([SWAP_INSTRUMENT]))
-    record_exchange_snapshot(
-        captured_at=CAPTURED_AT,
-        source="okx_rest",
-        snapshot=_snapshot("1000"),
-        positions=[_position("pos-spot", lever="")],
-    )
+    _write([_position("pos-1")])
 
     view = account_summary()
 
-    assert view.margin_used == Decimal("1851.36")
-    assert view.margin_usage_pct == Decimal("185.136")
-    # 价格齐全，所以不是下限
+    assert view.margin_used == Decimal("604.80")
+    assert view.margin_usage_pct == Decimal("60.48")
     assert view.margin_usage_floor is False
 
 
-def test_manual_position_without_leverage_also_occupies_margin(client: TestClient) -> None:
+def test_notional_comes_from_the_upstream_notional_usd(client: TestClient) -> None:
+    """AC10：名义价值取上游 `notionalUsd`，不再自己算 `数量 × 标记价`。
+
+    真实账户上两者不相等（1600.37 vs 1600.29）：本地算出来的数一旦与 OKX 不同，
+    页面上「持仓市值」和风险页「名义敞口」就会各说各话。
+    """
+
     sync_instruments(parse_instruments([SWAP_INSTRUMENT]))
-    # 手动持仓的价值按最新收盘价折算，先把行情落到库里。
+    _write([_position("pos-1", notional_usd="1600.37")])
+
+    view = account_summary()
+
+    assert view.position_notional == Decimal("1600.37")
+    assert view.gross_notional == Decimal("1600.37")
+    assert view.net_notional == Decimal("1600.37")
+
+
+def test_cross_margin_position_falls_back_to_notional_over_leverage(
+    client: TestClient,
+) -> None:
+    """全仓模式上游不下发 `margin`：退回 `名义 ÷ 杠杆`，并把合计标成下限（≥）。"""
+
+    sync_instruments(parse_instruments([SWAP_INSTRUMENT]))
+    _write([_position("pos-cross", margin=None)])
+
+    view = account_summary()
+
+    assert view.margin_used == Decimal("617.12")
+    assert view.margin_usage_floor is True
+
+
+def test_spot_and_manual_positions_do_not_occupy_margin(client: TestClient) -> None:
+    """现货全额买入、手动持仓只是本地账本：两者对已用保证金贡献 0。
+
+    现货没有 `margin` 字段，拿 `名义 ÷ 1` 顶上会把占用率抬到远高于交易所口径的数。
+    这条现货行与真实快照同形（`mark_px` 为空），名义价值由库里最近的收盘价兜底——
+    「不占保证金」不等于「不计入持仓市值」。
+    """
+
+    sync_instruments(parse_instruments([SPOT_INSTRUMENT, SWAP_INSTRUMENT]))
+    # 持仓市值与手动持仓的价值都按最新收盘价折算，先把行情落到库里。
+    seed_daily("XAAPL-USDT", ["100"])
     seed_daily("AAPL-USDT-SWAP", ["100"])
     record_exchange_snapshot(
         captured_at=CAPTURED_AT,
         source="okx_rest",
         snapshot=_snapshot("1000"),
-        positions=[],
+        positions=[_position("pos-spot", inst_id="XAAPL-USDT", mark_px=None, margin=None)],
     )
     created = client.post(
         "/api/manual-positions",
@@ -380,5 +451,8 @@ def test_manual_position_without_leverage_also_occupies_margin(client: TestClien
 
     view = account_summary()
 
-    assert view.margin_used == Decimal("200")
+    assert view.margin_used == Decimal("0")
     assert view.margin_usage_floor is False
+    # 现货 8 × 100 = 800、手动持仓 2 × 100 = 200：两条都进持仓市值，只有保证金是 0。
+    assert view.position_notional == Decimal("1000")
+    assert view.notional_status == "exact"

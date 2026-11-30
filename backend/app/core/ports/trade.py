@@ -93,6 +93,11 @@ class ExchangePosition:
 
     `pos_side` 归一化为 `long` / `short`；上游单向持仓模式的 `net` 按数量符号
     拆分。可空字段表示上游没有下发该值，不用 0 冒充。
+
+    上游持仓接口比「数量 + 成本价 + 盈亏」给得更多，这里逐项保留原值，不在适配层
+    重算：`notional_usd`（交易所算好的名义价值，单位 USD）、`be_px`（保本价）、
+    `realized_pnl`（已实现盈亏）、`funding_fee`（资金费）、`fee`（手续费）。现货
+    由余额明细推导，这些字段上游不下发，一律为空。
     """
 
     pos_id: str
@@ -107,6 +112,13 @@ class ExchangePosition:
     mgn_mode: str | None
     liq_px: Decimal | None
     margin: Decimal | None
+    #: 上游算好的名义价值（`notionalUsd`），单位 USD；拿它代替 `数量 × 标记价`。
+    notional_usd: Decimal | None = None
+    #: 保本价 `bePx`：算上已实现盈亏与费用之后，回到不亏不赚的价位。
+    be_px: Decimal | None = None
+    realized_pnl: Decimal | None = None
+    funding_fee: Decimal | None = None
+    fee: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)

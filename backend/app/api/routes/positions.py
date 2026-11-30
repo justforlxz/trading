@@ -336,8 +336,11 @@ def _position_card(card: PositionCard) -> PositionCardItem:
         mgn_mode=card.mgn_mode,
         liq_px=_optional_text(card.liq_px),
         margin=_optional_text(card.margin),
-        notional=_optional_text(card.notional),
-        weight_pct=_optional_text(card.weight_pct),
+        cost=_optional_text(card.cost),
+        be_px=_optional_text(card.be_px),
+        realized_pnl=_optional_text(card.realized_pnl),
+        funding_fee=_optional_text(card.funding_fee),
+        fee=_optional_text(card.fee),
         stop_supported=card.stop_supported,
         stop_status=card.stop_status,  # type: ignore[arg-type]
         stop_px=_optional_text(card.stop_px),

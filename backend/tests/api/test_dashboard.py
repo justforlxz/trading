@@ -602,4 +602,4 @@ def test_risk_module_survives_an_account_snapshot(client: TestClient) -> None:
     risk = response.json()["risk"]
     assert risk["status"] != "unavailable", risk
     data = risk["data"]
-    assert data["margin_usage_basis"] == "notional_over_leverage", data
+    assert data["margin_usage_basis"] == "position_margin", data

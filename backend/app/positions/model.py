@@ -80,6 +80,9 @@ class ExchangePositionSnapshotRow(Base):
     inst_id: Mapped[str] = mapped_column(String(64), nullable=False)
     pos_side: Mapped[str] = mapped_column(String(8), nullable=False)
     size: Mapped[Decimal] = mapped_column(DecimalText, nullable=False)
+    # 成本价、盈亏与盈亏率按类别来自不同的上游字段：现货是 `openAvgPx` / `spotUpl` /
+    # `spotUplRatio`，永续是 `avgPx` / `upl` / `uplRatio`。换算只在交易所适配层做一次，
+    # 读侧不再区分——读错一套就会把现货的亏损显示成「未提供」。
     avg_px: Mapped[Decimal] = mapped_column(DecimalText, nullable=False)
     mark_px: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     upl: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
@@ -88,6 +91,14 @@ class ExchangePositionSnapshotRow(Base):
     mgn_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
     liq_px: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     margin: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    # 上游持仓接口给的名义价值（`notionalUsd`）、保本价（`bePx`）、已实现盈亏
+    # （`realizedPnl`）、资金费（`fundingFee`）与手续费（`fee`）：全部保留原值，
+    # 读侧不再用 `数量 × 标记价` 或别的公式重算。现货由余额明细推导，这五列为空。
+    notional_usd: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    be_px: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    realized_pnl: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    funding_fee: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
+    fee: Mapped[Decimal | None] = mapped_column(DecimalText, nullable=True)
     # 止损来自 OKX 策略委托与订单上的 `slTriggerPx`，落库后读侧不再联网。
     # `stop_status` 必须是三态：`confirmed`（有价位）/ `none`（问过、确认没有）/
     # `unavailable`（问过、没问成）。把第三种写成 `none` 就是在告诉用户「你没设止损」。

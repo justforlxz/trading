@@ -71,7 +71,9 @@ def parse_account_snapshot_row(
 def parse_exchange_position_row(row: dict[str, Any]) -> ExchangePosition:
     """把 `positions` 频道的一行换成与 REST 相同的持仓快照。
 
-    数量为 0 的持仓由调用方过滤；这里只拒绝缺少标的的异常行。
+    数量为 0 的持仓由调用方过滤；这里只拒绝缺少标的的异常行。名义价值、保本价、
+    已实现盈亏与费用都取上游字段原值，本地不重算——`notionalUsd` 与
+    `数量 × 标记价` 在真实账户上并不相等（1600.37 vs 1600.29）。
     """
 
     try:
@@ -91,6 +93,14 @@ def parse_exchange_position_row(row: dict[str, Any]) -> ExchangePosition:
             mgn_mode=_text_or_none(row.get("mgnMode")),
             liq_px=_decimal_or_none(row.get("liqPx")),
             margin=_decimal_or_none(row.get("margin")),
+            # 这几个字段上游只对持仓接口下发，全部按原值保留、不重算：名义价值用
+            # `notionalUsd` 而不是 `数量 × 标记价`，保本价用 `bePx`，费用与已实现
+            # 盈亏也不在本地拼。
+            notional_usd=_decimal_or_none(row.get("notionalUsd")),
+            be_px=_decimal_or_none(row.get("bePx")),
+            realized_pnl=_decimal_or_none(row.get("realizedPnl")),
+            funding_fee=_decimal_or_none(row.get("fundingFee")),
+            fee=_decimal_or_none(row.get("fee")),
         )
     except KeyError as exc:
         raise ExchangeError(f"持仓推送缺少字段:{exc}") from exc

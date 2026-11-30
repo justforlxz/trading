@@ -77,9 +77,16 @@ DataSource = Literal["okx", "okx_spot", "okx_swap"]
 StopStatus = Literal["confirmed", "none", "unavailable"]
 #: 保证金占用率的口径。**唯一真源**：风控与首页两个响应模型都引用它，避免同一个概念
 #: 出现两个 `Literal`、其中一个落后于产出口径而让响应构造失败。
-#: `margin_ratio` / `used_margin` 是历史口径（来自 OKX `imr`，逐仓模式下恒为 0），
-#: 现在只作为字面量保留，不再产出。
-MarginUsageBasis = Literal["notional_over_leverage", "margin_ratio", "used_margin"]
+#: `position_margin` 是当前口径：`Σ 各持仓上游 margin ÷ 权益`（MKACG-1024 起）。
+#: `notional_over_leverage` 是上一版口径（`Σ(名义 ÷ 杠杆) ÷ 权益`，与交易所差 9.06），
+#: `margin_ratio` / `used_margin` 是更早的账户级口径（来自 OKX `imr`，逐仓模式下恒为
+#: 0）。三者只作为字面量保留，不再产出。
+MarginUsageBasis = Literal[
+    "position_margin",
+    "notional_over_leverage",
+    "margin_ratio",
+    "used_margin",
+]
 # 组件层判断：单个基础组件对某个标的看多、看空还是不动。它不表达仓位，也不表达
 # 组合——「怎么做、做多少、做哪几条腿」由下面的 `TargetPortfolio` 承载。
 SignalAction = Literal["BUY", "SELL", "HOLD"]

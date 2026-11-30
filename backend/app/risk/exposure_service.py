@@ -218,6 +218,7 @@ def _exchange_input(
         sector=data.sector,
         ct_val=data.ct_val,
         ct_mult=data.ct_mult,
+        notional_usd=item.notional_usd,
     )
 
 
@@ -365,16 +366,18 @@ def _positive_setting(risk: Mapping[str, object], name: str, default: str) -> De
 
 
 def _margin_usage(account: AccountView) -> tuple[Decimal | None, str | None]:
-    """保证金占用率只有一种口径：`Σ(名义 ÷ 杠杆) ÷ 权益`。
+    """保证金占用率只有一种口径：`Σ 各持仓上游 margin ÷ 权益`。
 
-    不再退回 OKX 的 `used_margin` / `imr`：逐仓模式下它们返回 0 或空，用它会让
-    「占用 0%」和「保证金占用过高」这条规则同时失效。`margin_usage_floor` 为真时
-    这个比例是下限（有持仓缺行情），界面标 `≥`。
+    口径在 `app.positions.service._position_totals` 里算一次，本模块只转述，不另立
+    一套（`margin_usage_basis` 报 `position_margin`）。全仓模式没有 `margin` 的持仓退回
+    `名义 ÷ 杠杆` 并把合计标成下限，`margin_usage_floor` 为真时界面标 `≥`。不再退回
+    OKX 账户级的 `used_margin` / `imr`：逐仓模式下它们返回 0 或空，用它会让「占用 0%」
+    与「保证金占用过高」这条规则同时失效。
     """
 
     if account.margin_usage_pct is None:
         return None, None
-    return account.margin_usage_pct, "notional_over_leverage"
+    return account.margin_usage_pct, "position_margin"
 
 
 def _config_view(row: PositionRiskConfigRow) -> SavedRiskConfig:

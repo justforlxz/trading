@@ -180,6 +180,13 @@ class ExchangePositionView:
     mgn_mode: str | None
     liq_px: Decimal | None
     margin: Decimal | None
+    #: 上游持仓接口的原值，本地不重算：名义价值、保本价、已实现盈亏、资金费与手续费。
+    #: 现货由余额明细推导，这几项为空。
+    notional_usd: Decimal | None
+    be_px: Decimal | None
+    realized_pnl: Decimal | None
+    funding_fee: Decimal | None
+    fee: Decimal | None
     #: 止损触发价与三态；`unavailable` 表示这次没取到，不是「没挂」。
     stop_px: Decimal | None
     stop_status: str
@@ -196,10 +203,13 @@ class ExchangePositionsView:
 
 @dataclass(frozen=True, slots=True)
 class PositionCard:
-    """持仓卡片：一张卡需要的全部事实，盈亏与占比都由后端算好。
+    """持仓卡片：一张卡需要的全部事实，盈亏、投入与止损距离都由后端算好。
 
     `upl_curve` 是该持仓的未实现盈亏序列（来自 `exchange_position_snapshots.upl`），
     不是价格 K 线。`stop_status` 三态见 `app.positions.stops`。
+
+    `be_px` / `realized_pnl` / `funding_fee` / `fee` 是上游持仓接口的原值（保本价、
+    已实现盈亏、资金费、手续费），只在合约卡片上有值；现货由余额推导，这四项为空。
     """
 
     pos_id: str
@@ -227,8 +237,14 @@ class PositionCard:
     mgn_mode: str | None
     liq_px: Decimal | None
     margin: Decimal | None
-    notional: Decimal | None
-    weight_pct: Decimal | None
+    #: 投入：现货是成本价 × 数量（上游 `openAvgPx × spotBal`），合约是保证金。
+    #: 用户只问「投了多少钱」，所以这里给的是占用资金，不是名义价值。
+    cost: Decimal | None
+    #: 保本价 `bePx`：算上已实现盈亏与费用后回到不亏不赚的价位。
+    be_px: Decimal | None
+    realized_pnl: Decimal | None
+    funding_fee: Decimal | None
+    fee: Decimal | None
     stop_status: str
     #: 该类别有没有止损概念：现货没有止损，界面要留空而不是显示「未取到」。
     stop_supported: bool
@@ -282,7 +298,10 @@ class _Quote:
 
 @dataclass(frozen=True, slots=True)
 class _CardFacts:
-    """一张持仓卡片补齐标记价后的事实；占比要等尘埃过滤完的合计才能算。"""
+    """一张持仓卡片补齐标记价后的事实：价格、盈亏、投入与名义价值。
+
+    名义价值只用来判断尘埃（见 `_is_dust`），不再作为卡片字段展示。
+    """
 
     mark_px: Decimal | None
     #: 标记价的来源与时刻：交易所随持仓下发的、K 线的、或兜底实时报价的。
@@ -294,6 +313,7 @@ class _CardFacts:
     upl: Decimal | None
     upl_ratio: Decimal | None
     notional: Decimal | None
+    cost: Decimal | None
     stop_supported: bool
 
 
@@ -485,6 +505,11 @@ def record_exchange_snapshot(
                         "mgn_mode": item.mgn_mode,
                         "liq_px": item.liq_px,
                         "margin": item.margin,
+                        "notional_usd": item.notional_usd,
+                        "be_px": item.be_px,
+                        "realized_pnl": item.realized_pnl,
+                        "funding_fee": item.funding_fee,
+                        "fee": item.fee,
                         "captured_at": captured_at,
                         "source": source,
                     }
@@ -506,6 +531,11 @@ def record_exchange_snapshot(
                     "mgn_mode": insert_positions.excluded.mgn_mode,
                     "liq_px": insert_positions.excluded.liq_px,
                     "margin": insert_positions.excluded.margin,
+                    "notional_usd": insert_positions.excluded.notional_usd,
+                    "be_px": insert_positions.excluded.be_px,
+                    "realized_pnl": insert_positions.excluded.realized_pnl,
+                    "funding_fee": insert_positions.excluded.funding_fee,
+                    "fee": insert_positions.excluded.fee,
                     "source": insert_positions.excluded.source,
                 }
                 if stop_states is not None:
@@ -571,6 +601,11 @@ def exchange_position_view_from_snapshot(item: ExchangePosition) -> ExchangePosi
         mgn_mode=item.mgn_mode,
         liq_px=item.liq_px,
         margin=item.margin,
+        notional_usd=item.notional_usd,
+        be_px=item.be_px,
+        realized_pnl=item.realized_pnl,
+        funding_fee=item.funding_fee,
+        fee=item.fee,
         stop_px=None,
         stop_status=STOP_UNAVAILABLE,
     )
@@ -657,8 +692,7 @@ def position_cards(
     没有」：价格时刻距 `clock` 超过 `PRICE_MAX_AGE` 就标成过期并给出天数，页面据此
     把最后一次已知价和实时价分开说。
     尘埃（名义价值低于 `POSITION_DUST_NOTIONAL`）只在卡片列表里隐藏，快照行原样保留
-    给对账；隐藏条数经 `hidden_dust_count` 交给界面说明，占比分母也取可见部分，因此
-    可见卡片的 `weight_pct` 合计仍是 100%。
+    给对账；隐藏条数经 `hidden_dust_count` 交给界面说明。
     """
 
     with session_scope() as session:
@@ -692,10 +726,6 @@ def position_cards(
         for row in rows
     }
     visible = [row for row in rows if not _is_dust(facts[row.pos_id].notional, threshold)]
-    gross = sum(
-        (facts[row.pos_id].notional or Decimal(0) for row in visible),
-        Decimal(0),
-    )
     cards = []
     for row in visible:
         fact = facts[row.pos_id]
@@ -723,8 +753,11 @@ def position_cards(
                 mgn_mode=row.mgn_mode,
                 liq_px=row.liq_px,
                 margin=row.margin,
-                notional=fact.notional,
-                weight_pct=_weight_pct(fact.notional, gross),
+                cost=fact.cost,
+                be_px=row.be_px,
+                realized_pnl=row.realized_pnl,
+                funding_fee=row.funding_fee,
+                fee=row.fee,
                 stop_status=stop.status,
                 stop_supported=fact.stop_supported,
                 stop_px=stop.px,
@@ -772,14 +805,16 @@ def _card_facts(
     captured_at: datetime,
     now: datetime,
 ) -> _CardFacts:
-    """一张卡片在算占比之前的原始事实：补齐标记价后的价格、盈亏与名义价值。
+    """一张卡片补齐标记价后的原始事实：价格、盈亏、投入与名义价值。
+
+    名义价值只用于判断尘埃，不作为卡片字段展示。
 
     标记价与名义价值的来源不同，必须分开取：
 
     - 标记价只在**现货**缺价时用最近价补。永续的标记价由交易所给，拿别的价格
       冒充会与强平价、保证金口径分叉，宁可留空。
-    - 名义价值的兜底对所有类别都生效（与账户卡的 `_position_totals` 同一口径）：
-      名义价值只要求「有一个价格」，标记价缺失不影响它算得出来。
+    - 名义价值优先取上游 `notionalUsd`（与账户卡的 `_position_totals` 同一口径）；
+      上游没下发时退回本地折算，此时只要求「有一个价格」，标记价缺失不影响它算得出来。
 
     标记价的来源与时刻跟着价格一起返回：交易所随持仓下发的按快照时刻算，K 线与实时
     报价各带自己的时刻，页面才不会把上周的收盘价当成当前价。
@@ -796,8 +831,8 @@ def _card_facts(
         mark_px = quote.price
         mark_px_source = quote.source
         mark_px_at = quote.at
-    fallback = None if quote is None else quote.price
-    upl, upl_ratio = _spot_pnl(row, instrument, mark_px)
+    upl, upl_ratio = _profit(row, instrument)
+    notional = _row_notional(row, instrument, quote)
     age_days = None if mark_px_at is None else stale_days(mark_px_at, now)
     return _CardFacts(
         mark_px=mark_px,
@@ -805,11 +840,12 @@ def _card_facts(
         mark_px_at=mark_px_at,
         mark_px_stale=age_days is not None,
         mark_px_age_days=age_days,
+        # 盈亏直接取落库值：现货那一列存的是上游 `spotUpl` / `spotUplRatio`，合约的是
+        # `upl` / `uplRatio`。这里不重算，否则页面数字与 OKX 对不上。
         upl=upl,
         upl_ratio=upl_ratio,
-        notional=_notional(
-            row.size, row.mark_px if row.mark_px is not None else fallback, instrument
-        ),
+        notional=notional,
+        cost=_cost_basis(row, instrument, notional),
         stop_supported=_stop_supported(instrument),
     )
 
@@ -820,25 +856,66 @@ def _is_spot_position(instrument: Instrument | None) -> bool:
     return instrument is not None and not trading_rules(instrument.inst_type).has_position_endpoint
 
 
-def _spot_pnl(
+def _profit(
     row: ExchangePositionSnapshotRow,
     instrument: Instrument | None,
-    mark_px: Decimal | None,
 ) -> tuple[Decimal | None, Decimal | None]:
-    """现货的未实现盈亏与盈亏率：只有成本价已知时才按 `(标记价 − 成本价) × 数量` 算。
+    """未实现盈亏与盈亏率：直接取落库值，卡片不重算。
 
-    余额行的 `upl` 一律不用：上游对现货余额记的 0 表示「没有持仓成本」，不是「不亏
-    不赚」，直接显示 0.00 会被读成一个结论。成本价未知时两者都留空，界面写「未提供」，
-    也不拿标记价当成本价——那算出来的是整个名义价值，不是盈亏。
+    落库值按类别来自不同字段（现货 `spotUpl` / `spotUplRatio`，合约 `upl` /
+    `uplRatio`），换算在交易所适配层一次做完。现货没有成本价时上游对这两个字段记的
+    0 表示「没有持仓成本」，不是「不亏不赚」：直接显示 0.00 会被读成一个结论，因此
+    两者都留空，界面写「未提供」。
     """
 
-    if not _is_spot_position(instrument):
-        return row.upl, row.upl_ratio
-    if mark_px is None or row.avg_px <= 0:
+    if _is_spot_position(instrument) and row.avg_px <= 0:
         return None, None
-    upl = (mark_px - row.avg_px) * row.size
-    cost = row.avg_px * abs(row.size)
-    return upl, None if cost == 0 else upl / cost
+    return row.upl, row.upl_ratio
+
+
+def _row_notional(
+    row: ExchangePositionSnapshotRow,
+    instrument: Instrument | None,
+    quote: _Quote | None,
+) -> Decimal | None:
+    """一条持仓的名义价值：上游给了 `notionalUsd` 就用它，否则按「有一个价格」折算。
+
+    上游只对持仓接口下发这个字段（现货余额明细没有）。下发了就不再用
+    `数量 × 标记价` 自己算——真实账户上两者并不相等（1600.37 vs 1600.29），页面显示
+    交易所口径才不会与 OKX 对不上。
+
+    `quote` 是调用方补的价格：卡片传本次取到的报价，账户合计传库里最近一根收盘价。
+    传 `None` 表示调用方没有取价能力，此时只剩上游 `notionalUsd` 能给出名义价值——
+    现货行的 `mark_px` 与 `notional_usd` 都是空的，调用方不补价就会整条算不出来。
+    """
+
+    if row.notional_usd is not None:
+        return row.notional_usd
+    price = row.mark_px
+    if price is None and quote is not None:
+        price = quote.price
+    return _notional(row.size, price, instrument)
+
+
+def _cost_basis(
+    row: ExchangePositionSnapshotRow,
+    instrument: Instrument | None,
+    notional: Decimal | None,
+) -> Decimal | None:
+    """投入：现货是成本价 × 数量（上游 `openAvgPx × spotBal`），合约是保证金。
+
+    合约逐仓时上游直接给 `margin`；全仓模式这个字段为空，按「名义价值 ÷ 杠杆」折算。
+    成本价未知（现货上游没下发 `openAvgPx`）或规格缺失时留空，界面写「未提供」，
+    不填 0 冒充「没投钱」。
+    """
+
+    if _is_spot_position(instrument):
+        return None if row.avg_px <= 0 else row.avg_px * abs(row.size)
+    if row.margin is not None:
+        return row.margin
+    if notional is None or not row.lever:
+        return None
+    return notional / row.lever
 
 
 def _stop_supported(instrument: Instrument | None) -> bool:
@@ -883,20 +960,35 @@ def _notional(
     )
 
 
-def _weight_pct(notional: Decimal | None, gross: Decimal) -> Decimal | None:
-    """占比 = 本条名义 ÷ 已知名义合计；分母为 0 时不给值。"""
+def _margin_used(
+    row: ExchangePositionSnapshotRow,
+    instrument: Instrument,
+    notional: Decimal | None,
+) -> tuple[Decimal, bool]:
+    """一条持仓占用的保证金与「这个数是不是确数」。
 
-    if notional is None or gross <= 0:
-        return None
-    return notional / gross * _HUNDRED
+    上游逐仓模式直接下发 `margin`（实测 GOOGL = 169.10），这就是交易所口径的已用
+    保证金，直接采用。全仓模式该字段为空，退回 `名义价值 ÷ 杠杆` 并把结果标成下限
+    （`exact=False`），界面据此在合计前标 `≥`。现货是全额买入、不占保证金，贡献 0：
+    拿 `名义 ÷ 1` 顶上会把占用率抬到与交易所口径不一致的数（那是 MKACG-1024 之前的
+    做法，实测 160.04 与上游 169.10 差 9.06）。
+    """
+
+    if not trading_rules(instrument.inst_type).has_position_endpoint:
+        return Decimal(0), True
+    if row.margin is not None:
+        return row.margin, True
+    if notional is None:
+        return Decimal(0), False
+    return notional / _effective_lever(row.lever), False
 
 
 def _effective_lever(lever: Decimal | None) -> Decimal:
-    """保证金折算用的杠杆：没有杠杆就按 1 倍算。
+    """全仓模式折算保证金用的杠杆：上游没给杠杆时按 1 倍算。
 
-    现货是全额买入，占用的资金就是名义本身（`名义 ÷ 1`）。把「没有杠杆」当成「杠杆
-    未知」而跳过，会让现货持仓的保证金贡献恒为 0——实测一条 152.77 名义的现货持仓
-    把账户占用率从 45% 压到 12%，用户会以为账户很轻。
+    只在「这条持仓没有 `margin` 字段」时用（现货不走这条，贡献 0），因此这里不再
+    需要区分现货：把「没有杠杆」当成「杠杆未知」而跳过，会让全仓持仓的保证金贡献
+    恒为 0，占用率看起来永远是 0%。
     """
 
     if lever is None or lever <= 0:
@@ -1026,9 +1118,13 @@ def _position_totals(session: Session, latest: AccountSnapshotRow) -> _PositionT
 
     口径（本模块是唯一实现，别处不许另立一套）：
 
-    - 名义 = 合约规格折算的价值，缺失价格/规格/标的时这条持仓无法计入；
-    - 已用保证金 = `Σ(名义 ÷ 杠杆)`，**不读 OKX 的 `used_margin`**：逐仓模式下上游
-      `imr` 返回空、`used_margin` 恒为 0，用它会得出「保证金占用 0%」的假结论；
+    - 名义 = 上游 `notionalUsd`；没有这个字段（现货余额明细不下发）时才按合约规格
+      折算，缺失价格/规格/标的时这条持仓无法计入；
+    - 已用保证金 = `Σ` 各持仓上游的 `margin` 字段（实测 GOOGL 逐仓 = 169.10，占用率
+      = 169.10 ÷ 权益 520.18 = 32.51%）。**不读账户级的 `imr` / `used_margin`**：逐仓
+      模式下 `imr` 返回空，用它会得出「占用 0%」的假结论；也**不再用 `Σ(名义 ÷ 杠杆)`**
+      顶替——那是本地估算，与交易所给的数差 9.06。全仓模式 `margin` 为空，这一条退回
+      `名义 ÷ 杠杆` 并把合计标成下限；现货全额买入、不占保证金，贡献 0；
     - 任何一条持仓无法计入时 `exact=False`，界面据此在数字前标 `≥`。
 
     最新账户快照没有携带持仓批次且该时刻没有持仓行时，名义合计退回 0 并标
@@ -1055,6 +1151,13 @@ def _position_totals(session: Session, latest: AccountSnapshotRow) -> _PositionT
         else {}
     )
 
+    # 现货快照行既没有上游 `notionalUsd` 也没有标记价：批量取一次库里最近一根收盘价
+    # 兜底（按行查会退化成十几条语句）。取不到的行照旧算不出来，标成下限。
+    quote_needed = [
+        row.inst_id for row in exchange_rows if row.notional_usd is None and row.mark_px is None
+    ]
+    fallback_quotes: dict[str, _Quote | None] = _latest_prices(quote_needed) if quote_needed else {}
+
     notional_exact = True
     margin_exact = True
     long_notional = Decimal(0)
@@ -1066,16 +1169,7 @@ def _position_totals(session: Session, latest: AccountSnapshotRow) -> _PositionT
             notional_exact = False
             margin_exact = False
             continue
-        price = row.mark_px
-        if price is None:
-            price = _latest_price(row.inst_id)
-        value = notional_value(
-            size=row.size,
-            price=price,
-            qty_unit=trading_rules(instrument.inst_type).qty_unit,
-            ct_val=instrument.ct_val,
-            ct_mult=instrument.ct_mult,
-        )
+        value = _row_notional(row, instrument, fallback_quotes.get(row.inst_id))
         if value is None:
             notional_exact = False
             margin_exact = False
@@ -1084,7 +1178,9 @@ def _position_totals(session: Session, latest: AccountSnapshotRow) -> _PositionT
             short_notional += value
         else:
             long_notional += value
-        margin += value / _effective_lever(row.lever)
+        used, exact = _margin_used(row, instrument, value)
+        margin += used
+        margin_exact = margin_exact and exact
 
     manual_rows = session.scalars(
         select(ManualPositionRow).where(ManualPositionRow.status == STATUS_OPEN)
@@ -1100,7 +1196,7 @@ def _position_totals(session: Session, latest: AccountSnapshotRow) -> _PositionT
             short_notional += value
         else:
             long_notional += value
-        margin += value / _effective_lever(row.leverage)
+        # 手动持仓是本地账本，不占用真实账户的保证金：这一条对已用保证金贡献 0。
 
     return _PositionTotals(
         gross=long_notional + short_notional,
@@ -1120,9 +1216,9 @@ def _account_view(
 ) -> AccountView:
     """账户卡的只读视图。
 
-    `margin_usage_pct` 用 `Σ(名义 ÷ 杠杆) ÷ 权益` 重算，不使用快照里的 `margin_ratio`
-    （逐仓模式下上游给的是 0）。`margin_used` 同理；`used_margin` 保留上游原值，
-    只作为历史数据被其他页面读取，不参与本页的计算。
+    `margin_usage_pct` 用 `Σ 各持仓上游 margin ÷ 权益` 重算（见 `_position_totals`），
+    不使用快照里的 `margin_ratio`（逐仓模式下上游给的是 0）。`margin_used` 同理；
+    `used_margin` 保留上游账户级原值，只作为历史数据被其他页面读取，不参与本页的计算。
     """
 
     margin_used = totals.margin if totals is not None else None
@@ -1238,6 +1334,11 @@ def _exchange_position_view(
         mgn_mode=row.mgn_mode,
         liq_px=row.liq_px,
         margin=row.margin,
+        notional_usd=row.notional_usd,
+        be_px=row.be_px,
+        realized_pnl=row.realized_pnl,
+        funding_fee=row.funding_fee,
+        fee=row.fee,
         stop_px=stop.px,
         stop_status=stop.status,
     )

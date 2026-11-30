@@ -226,6 +226,8 @@ export function riskStatusLabel(status: string | null | undefined): string {
 }
 
 export function marginUsageBasisLabel(basis: string | null | undefined): string {
+  if (basis === "position_margin") return "Σ 持仓保证金 ÷ 权益";
+  if (basis === "notional_over_leverage") return "Σ（名义 ÷ 杠杆）÷ 权益";
   if (basis === "margin_ratio") return "账户保证金比率";
   if (basis === "used_margin") return "已用保证金 /（已用 + 可用）";
   return "未提供";

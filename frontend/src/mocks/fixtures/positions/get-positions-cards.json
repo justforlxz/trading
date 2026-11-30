@@ -5,7 +5,11 @@
     {
       "asset_class": "equity_perp",
       "avg_px": "269.34",
+      "be_px": "274.61",
+      "cost": "57.83",
       "display_symbol": "GOOGL-USDT",
+      "fee": "-1.41",
+      "funding_fee": "-4.29",
       "inst_id": "GOOGL-USDT-SWAP",
       "inst_type": "SWAP",
       "lever": "10",
@@ -16,9 +20,9 @@
       "mark_px_stale": false,
       "mgn_mode": "isolated",
       "name": "Alphabet",
-      "notional": "578.32",
       "pos_id": "GOOGL-USDT-SWAP:long",
       "pos_side": "long",
+      "realized_pnl": "48.47",
       "size": "2.09",
       "stop_status": "none",
       "stop_supported": true,
@@ -33,8 +37,7 @@
           "value": "15.40"
         }
       ],
-      "upl_ratio": "0.0274",
-      "weight_pct": "79.12"
+      "upl_ratio": "0.0274"
     }
   ],
   "status": "ok"

@@ -237,6 +237,28 @@ export function dustHiddenText(count: number | null | undefined): string | null 
 }
 
 /**
+ * 快照距今多久：同步失败时用来写「当前为 N 分钟前的快照」，让用户知道看到的数据有多旧。
+ *
+ * `now` 可注入，测试才能断言确定的分钟数；时刻缺失或不可解析时给「上一次」，不编时间。
+ */
+export function snapshotAgeText(
+  capturedAt: string | null | undefined,
+  now: Date = new Date(),
+): string {
+  if (capturedAt === null || capturedAt === undefined || capturedAt.trim() === "") {
+    return "上一次";
+  }
+  const moment = Date.parse(capturedAt);
+  if (Number.isNaN(moment)) return "上一次";
+  const minutes = Math.max(0, Math.floor((now.getTime() - moment) / 60_000));
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  return `${Math.floor(hours / 24)} 天前`;
+}
+
+/**
  * 价格时刻说明：同一页上的价格可能来自交易所快照、日线收盘或实时报价，时刻差得很远。
  *
  * 只报后端给的时刻，页面不推断新旧；没有时刻时返回 `null`，调用方不占位。

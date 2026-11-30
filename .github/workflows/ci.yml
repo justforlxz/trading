@@ -33,6 +33,11 @@ jobs:
         run: ruff check .
       - name: Ruff format check
         run: ruff format --check .
+      # 读接口只读数据库：写路径（同步）才允许访问 OKX。判定与 `make lint` 用的是
+      # 同一条命令，规则只在根 Makefile 里维护一份。
+      - name: Read paths must not call upstream
+        working-directory: .
+        run: make check-read-paths
 
   frontend-static:
     name: frontend-static

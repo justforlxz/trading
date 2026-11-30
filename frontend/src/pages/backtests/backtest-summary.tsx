@@ -105,12 +105,17 @@ export function BacktestSummary({ detail }: BacktestSummaryProps) {
         </p>
         <div className="flex flex-wrap items-center gap-3 border-t pt-4">
           <Button asChild variant="outline" size="sm">
+            <Link to={`/backtests/replay?runs=${encodeURIComponent(run.run_id)}`}>
+              打开回放
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
             <Link to={`/journal?new=1&type=review&backtest=${encodeURIComponent(run.run_id)}`}>
               写复盘
             </Link>
           </Button>
           <span className="text-xs text-muted-foreground">
-            打开记录页并预填一条关联本次回测的复盘记录。
+            回放页看这笔运行的逐笔成交与累计收益；复盘按钮打开记录页并预填关联本次回测的记录。
           </span>
         </div>
       </CardContent>

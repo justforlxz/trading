@@ -2543,6 +2543,11 @@
             ],
             "title": "Close"
           },
+          "cumulative_pnl": {
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+            "title": "Cumulative Pnl",
+            "type": "string"
+          },
           "equity": {
             "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
             "title": "Equity",
@@ -2592,6 +2597,7 @@
           "equity",
           "cash",
           "position",
+          "cumulative_pnl",
           "signal",
           "indicators"
         ],
@@ -2606,6 +2612,7 @@
               {
                 "cash": "10000",
                 "close": "103",
+                "cumulative_pnl": "0",
                 "equity": "10000",
                 "index": 0,
                 "indicators": {
@@ -2618,6 +2625,7 @@
               {
                 "cash": "9128.37",
                 "close": "101",
+                "cumulative_pnl": "20",
                 "equity": "10020",
                 "index": 1,
                 "indicators": {
@@ -2632,6 +2640,7 @@
             "run_id": "bt_0001",
             "trades": [
               {
+                "amount": "871.63",
                 "index": 1,
                 "kind": "entry",
                 "price": "101",
@@ -2686,6 +2695,11 @@
       "BacktestReplayTrade": {
         "description": "回放时间轴上的成交事件；`index` 与该运行第几根 K 线对应。",
         "properties": {
+          "amount": {
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+            "title": "Amount",
+            "type": "string"
+          },
           "index": {
             "title": "Index",
             "type": "integer"
@@ -2727,7 +2741,8 @@
           "kind",
           "side",
           "price",
-          "qty"
+          "qty",
+          "amount"
         ],
         "title": "BacktestReplayTrade",
         "type": "object"
@@ -3637,6 +3652,35 @@
       },
       "CandleBackfillPlan": {
         "description": "一次回填的成本清单：已缓存多少、要补多少、要打几次上游。",
+        "examples": [
+          {
+            "bar": "1d",
+            "data_source": "okx_spot",
+            "end_date": "2026-11-28",
+            "items": [
+              {
+                "bars_needed": 245,
+                "cached_bars": 120,
+                "data_source": "okx_spot",
+                "earliest_available": "2025-11-29T16:00:00Z",
+                "expected_bars": 365,
+                "inst_id": "XAAPL-USDT",
+                "inst_type": "SPOT",
+                "latest_available": "2026-03-31T16:00:00Z",
+                "missing": [
+                  {
+                    "end": "2026-11-29T00:00:00Z",
+                    "start": "2026-04-01T16:00:00Z"
+                  }
+                ],
+                "requests": 3
+              }
+            ],
+            "start_date": "2025-11-29",
+            "total_bars": 365,
+            "total_requests": 3
+          }
+        ],
         "properties": {
           "bar": {
             "enum": [
@@ -16655,6 +16699,48 @@
           }
         },
         "summary": "Get Candle Backfill",
+        "tags": [
+          "backtest"
+        ]
+      }
+    },
+    "/api/backtests/candle-plans": {
+      "post": {
+        "description": "只算缺口与回填成本，不起任务、不访问上游。\n\n回测入口要在用户改区间或周期时立刻显示「需回填多少根、预计多久」，而那条路径不能\n顺手起一次真实回填：预览是读动作，改两次范围就写两条任务出来既浪费上游配额，也让\n「改完再改回去」凭空多出两次回填。这里与 `POST /backtests/candle-backfills` 共用\n同一个 `plan_backfill`，成本口径只有一处。\n\n不依赖回填队列：没有队列的进程（例如只读部署）照样能预览。",
+        "operationId": "plan_candle_backfill_api_backtests_candle_plans_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandleBackfillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandleBackfillPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plan Candle Backfill",
         "tags": [
           "backtest"
         ]

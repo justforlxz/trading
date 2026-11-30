@@ -4,6 +4,7 @@
     {
       "cash": "10000",
       "close": "103",
+      "cumulative_pnl": "0",
       "equity": "10000",
       "index": 0,
       "indicators": {
@@ -16,6 +17,7 @@
     {
       "cash": "9128.37",
       "close": "101",
+      "cumulative_pnl": "20",
       "equity": "10020",
       "index": 1,
       "indicators": {
@@ -30,6 +32,7 @@
   "run_id": "bt_0001",
   "trades": [
     {
+      "amount": "871.63",
       "index": 1,
       "kind": "entry",
       "price": "101",

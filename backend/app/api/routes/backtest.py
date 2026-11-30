@@ -364,6 +364,25 @@ def create_candle_backfill(
     )
 
 
+@backtest_router.post("/backtests/candle-plans", response_model=CandleBackfillPlan)
+def plan_candle_backfill(payload: CandleBackfillRequest) -> CandleBackfillPlan:
+    """只算缺口与回填成本，不起任务、不访问上游。
+
+    回测入口要在用户改区间或周期时立刻显示「需回填多少根、预计多久」，而那条路径不能
+    顺手起一次真实回填：预览是读动作，改两次范围就写两条任务出来既浪费上游配额，也让
+    「改完再改回去」凭空多出两次回填。这里与 `POST /backtests/candle-backfills` 共用
+    同一个 `plan_backfill`，成本口径只有一处。
+
+    不依赖回填队列：没有队列的进程（例如只读部署）照样能预览。
+    """
+
+    instruments = _resolve_backfill_instruments(payload.instrument_ids)
+    start, end = _backfill_window(payload.start_date, payload.end_date)
+    return _backfill_plan(
+        plan_backfill(instruments, payload.bar, start, end, source=payload.data_source)
+    )
+
+
 @backtest_router.get("/backtests/candle-backfills/{job_id}", response_model=CandleBackfillProgress)
 def get_candle_backfill(job_id: str, request: Request) -> CandleBackfillProgress:
     """查一次回填任务的进度；任务历史只在内存里，进程重启后查不到。"""
@@ -473,6 +492,9 @@ def get_backtest_replay(run_id: str) -> BacktestReplayResponse:
     points: list[BacktestReplayPoint] = []
     index_by_time: dict[datetime, int] = {}
     previous = Decimal(0)
+    #: 累计收益是「该 bar 收盘净值 − 初始资金」。放在后端算，页面只画一条曲线，
+    #: 不再自己减一次——前端不做派生计算是项目的硬约定。
+    initial_capital = record.metrics["initial_capital"]
     for index, (point, exposure) in enumerate(zip(record.equity, record.exposure, strict=True)):
         index_by_time[point.time] = index
         delta = exposure.net_exposure - previous
@@ -487,6 +509,7 @@ def get_backtest_replay(run_id: str) -> BacktestReplayResponse:
                 equity=decimal_str(point.equity),
                 cash=decimal_str(point.equity - position),
                 position=decimal_str(position),
+                cumulative_pnl=decimal_str(point.equity - initial_capital),
                 signal=signal,
                 indicators={
                     "ma20": None if point.time not in ma20 else decimal_str(ma20[point.time]),
@@ -514,6 +537,7 @@ def get_backtest_replay(run_id: str) -> BacktestReplayResponse:
                     side=side,
                     price=decimal_str(price),
                     qty=decimal_str(trade.qty),
+                    amount=decimal_str(price * trade.qty),
                 )
             )
     events.sort(key=lambda item: (item.index, item.kind, item.trade_id))

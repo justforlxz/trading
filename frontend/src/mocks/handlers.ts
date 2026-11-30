@@ -17,6 +17,9 @@ import postApprovalsInstanceIdReject from "./fixtures/approval/post-approvals-in
 import postBacktestSweeps from "./fixtures/backtest/post-backtest-sweeps.json";
 import getBacktests from "./fixtures/backtest/get-backtests.json";
 import postBacktests from "./fixtures/backtest/post-backtests.json";
+import postBacktestsCandleBackfills from "./fixtures/backtest/post-backtests-candle-backfills.json";
+import getBacktestsCandleBackfillsJobId from "./fixtures/backtest/get-backtests-candle-backfills-job_id.json";
+import postBacktestsCandlePlans from "./fixtures/backtest/post-backtests-candle-plans.json";
 import getBacktestsRanking from "./fixtures/backtest/get-backtests-ranking.json";
 import getBacktestsRunId from "./fixtures/backtest/get-backtests-run_id.json";
 import getBacktestsRunIdChart from "./fixtures/backtest/get-backtests-run_id-chart.json";
@@ -98,6 +101,9 @@ export const handlers = [
   http.post("*/api/backtest-sweeps", () => HttpResponse.json(postBacktestSweeps, { status: 202 })),
   http.get("*/api/backtests", () => HttpResponse.json(getBacktests)),
   http.post("*/api/backtests", () => HttpResponse.json(postBacktests, { status: 202 })),
+  http.post("*/api/backtests/candle-backfills", () => HttpResponse.json(postBacktestsCandleBackfills, { status: 202 })),
+  http.get("*/api/backtests/candle-backfills/:job_id", () => HttpResponse.json(getBacktestsCandleBackfillsJobId)),
+  http.post("*/api/backtests/candle-plans", () => HttpResponse.json(postBacktestsCandlePlans)),
   http.get("*/api/backtests/ranking", () => HttpResponse.json(getBacktestsRanking)),
   http.get("*/api/backtests/:run_id", () => HttpResponse.json(getBacktestsRunId)),
   http.delete("*/api/backtests/:run_id", () => new HttpResponse(null, { status: 204 })),

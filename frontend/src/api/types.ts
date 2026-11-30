@@ -276,6 +276,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtests/candle-backfills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Candle Backfill
+         * @description 按「标的 + 时间范围 + 周期」补齐 K 线，返回计划与任务。
+         *
+         *     ## 只补缺口
+         *
+         *     计划按「该周期应有的 open_time」逐根比对库里已有的 K 线，因此已经缓存的区间
+         *     一页都不再取。同一份请求重复提交时 `total_requests` 会变成 0、`status` 是
+         *     `nothing_to_do`，不访问上游。
+         *
+         *     ## 一律进后台
+         *
+         *     一年 1d 只要 4 次上游往返，一年 1h 要 90 次。把回填放在请求线程里，后一种必然
+         *     超时，因此这里只受理：返回 `202` 与任务标识，进度用
+         *     `GET /api/backtests/candle-backfills/{job_id}` 查。
+         *
+         *     ## 超上限提前拒绝
+         *
+         *     单个标的需要补的根数超过上限时返回 400 并说清需要多少根、要几次请求，不去尝试
+         *     「慢慢跑」。
+         */
+        post: operations["create_candle_backfill_api_backtests_candle_backfills_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtests/candle-backfills/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Candle Backfill
+         * @description 查一次回填任务的进度；任务历史只在内存里，进程重启后查不到。
+         */
+        get: operations["get_candle_backfill_api_backtests_candle_backfills__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtests/candle-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plan Candle Backfill
+         * @description 只算缺口与回填成本，不起任务、不访问上游。
+         *
+         *     回测入口要在用户改区间或周期时立刻显示「需回填多少根、预计多久」，而那条路径不能
+         *     顺手起一次真实回填：预览是读动作，改两次范围就写两条任务出来既浪费上游配额，也让
+         *     「改完再改回去」凭空多出两次回填。这里与 `POST /backtests/candle-backfills` 共用
+         *     同一个 `plan_backfill`，成本口径只有一处。
+         *
+         *     不依赖回填队列：没有队列的进程（例如只读部署）照样能预览。
+         */
+        post: operations["plan_candle_backfill_api_backtests_candle_plans_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backtests/ranking": {
         parameters: {
             query?: never;
@@ -2610,6 +2694,8 @@ export interface components {
             cash: string;
             /** Close */
             close?: string | null;
+            /** Cumulative Pnl */
+            cumulative_pnl: string;
             /** Equity */
             equity: string;
             /** Index */
@@ -2636,6 +2722,7 @@ export interface components {
          *         {
          *           "cash": "10000",
          *           "close": "103",
+         *           "cumulative_pnl": "0",
          *           "equity": "10000",
          *           "index": 0,
          *           "indicators": {
@@ -2648,6 +2735,7 @@ export interface components {
          *         {
          *           "cash": "9128.37",
          *           "close": "101",
+         *           "cumulative_pnl": "20",
          *           "equity": "10020",
          *           "index": 1,
          *           "indicators": {
@@ -2662,6 +2750,7 @@ export interface components {
          *       "run_id": "bt_0001",
          *       "trades": [
          *         {
+         *           "amount": "871.63",
          *           "index": 1,
          *           "kind": "entry",
          *           "price": "101",
@@ -2690,6 +2779,8 @@ export interface components {
          * @description 回放时间轴上的成交事件；`index` 与该运行第几根 K 线对应。
          */
         BacktestReplayTrade: {
+            /** Amount */
+            amount: string;
             /** Index */
             index: number;
             /**
@@ -3083,6 +3174,284 @@ export interface components {
             open_time: string;
             /** Volume */
             volume: string;
+        };
+        /**
+         * CandleBackfillInstrument
+         * @description 一个标的的缺口与回填成本。
+         *
+         *     `requests` 按每页 100 根折算，是最乐观的上游往返次数；`missing` 给的是具体缺口
+         *     时段，不是「有没有数据」的布尔值。
+         */
+        CandleBackfillInstrument: {
+            /** Bars Needed */
+            bars_needed: number;
+            /** Cached Bars */
+            cached_bars: number;
+            /**
+             * Data Source
+             * @enum {string}
+             */
+            data_source: "okx" | "okx_spot" | "okx_swap";
+            /** Earliest Available */
+            earliest_available?: string | null;
+            /** Expected Bars */
+            expected_bars: number;
+            /** Inst Id */
+            inst_id: string;
+            /**
+             * Inst Type
+             * @enum {string}
+             */
+            inst_type: "SPOT" | "SWAP";
+            /** Latest Available */
+            latest_available?: string | null;
+            /** Missing */
+            missing: components["schemas"]["CandleBackfillWindow"][];
+            /** Requests */
+            requests: number;
+        };
+        /** CandleBackfillJobItem */
+        CandleBackfillJobItem: {
+            /** Bars Needed */
+            bars_needed: number;
+            /** Inst Id */
+            inst_id: string;
+            /** Requests */
+            requests: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+        };
+        /**
+         * CandleBackfillPlan
+         * @description 一次回填的成本清单：已缓存多少、要补多少、要打几次上游。
+         * @example {
+         *       "bar": "1d",
+         *       "data_source": "okx_spot",
+         *       "end_date": "2026-11-28",
+         *       "items": [
+         *         {
+         *           "bars_needed": 245,
+         *           "cached_bars": 120,
+         *           "data_source": "okx_spot",
+         *           "earliest_available": "2025-11-29T16:00:00Z",
+         *           "expected_bars": 365,
+         *           "inst_id": "XAAPL-USDT",
+         *           "inst_type": "SPOT",
+         *           "latest_available": "2026-03-31T16:00:00Z",
+         *           "missing": [
+         *             {
+         *               "end": "2026-11-29T00:00:00Z",
+         *               "start": "2026-04-01T16:00:00Z"
+         *             }
+         *           ],
+         *           "requests": 3
+         *         }
+         *       ],
+         *       "start_date": "2025-11-29",
+         *       "total_bars": 365,
+         *       "total_requests": 3
+         *     }
+         */
+        CandleBackfillPlan: {
+            /**
+             * Bar
+             * @enum {string}
+             */
+            bar: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+            /**
+             * Data Source
+             * @enum {string}
+             */
+            data_source: "okx" | "okx_spot" | "okx_swap";
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Items */
+            items: components["schemas"]["CandleBackfillInstrument"][];
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /** Total Bars */
+            total_bars: number;
+            /** Total Requests */
+            total_requests: number;
+        };
+        /**
+         * CandleBackfillProgress
+         * @description 回填任务的进度；`done_requests` 是真正取回的页数，`total_requests` 是估计值。
+         * @example {
+         *       "bar": "1d",
+         *       "created_at": "2026-11-29T07:20:00Z",
+         *       "data_source": "okx_spot",
+         *       "done_requests": 2,
+         *       "end_date": "2026-11-28",
+         *       "items": [
+         *         {
+         *           "bars_needed": 365,
+         *           "inst_id": "XAAPL-USDT",
+         *           "requests": 4,
+         *           "status": "running"
+         *         }
+         *       ],
+         *       "job_id": "cb_0001",
+         *       "start_date": "2025-11-29",
+         *       "status": "running",
+         *       "total_bars": 365,
+         *       "total_requests": 4
+         *     }
+         */
+        CandleBackfillProgress: {
+            /**
+             * Bar
+             * @enum {string}
+             */
+            bar: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+            /** Created At */
+            created_at: string;
+            /**
+             * Data Source
+             * @enum {string}
+             */
+            data_source: "okx" | "okx_spot" | "okx_swap";
+            /** Done Requests */
+            done_requests: number;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Items */
+            items: components["schemas"]["CandleBackfillJobItem"][];
+            /** Job Id */
+            job_id: string;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** Total Bars */
+            total_bars: number;
+            /** Total Requests */
+            total_requests: number;
+        };
+        /**
+         * CandleBackfillRequest
+         * @description 按「标的 + 时间范围 + 周期」补齐 K 线。
+         *
+         *     `data_source` 用 `okx` 表示「按标的类别落到 `okx_spot` / `okx_swap`」；写死一个
+         *     类别却给了另一类标的会判错——现货与永续的 K 线分开存放，混写会得到一份没有读取
+         *     方认得的行情。
+         */
+        CandleBackfillRequest: {
+            /**
+             * Bar
+             * @enum {string}
+             */
+            bar: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+            /**
+             * Data Source
+             * @enum {string}
+             */
+            data_source: "okx" | "okx_spot" | "okx_swap";
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Instrument Ids */
+            instrument_ids: string[];
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+        };
+        /**
+         * CandleBackfillResponse
+         * @description 回填受理结果：没有缺口时 `job` 为 null，`status` 为 `nothing_to_do`。
+         * @example {
+         *       "job": {
+         *         "bar": "1d",
+         *         "created_at": "2026-11-29T07:20:00Z",
+         *         "data_source": "okx_spot",
+         *         "done_requests": 0,
+         *         "end_date": "2026-11-28",
+         *         "items": [
+         *           {
+         *             "bars_needed": 365,
+         *             "inst_id": "XAAPL-USDT",
+         *             "requests": 4,
+         *             "status": "queued"
+         *           }
+         *         ],
+         *         "job_id": "cb_0001",
+         *         "start_date": "2025-11-29",
+         *         "status": "queued",
+         *         "total_bars": 365,
+         *         "total_requests": 4
+         *       },
+         *       "plan": {
+         *         "bar": "1d",
+         *         "data_source": "okx_spot",
+         *         "end_date": "2026-11-28",
+         *         "items": [
+         *           {
+         *             "bars_needed": 365,
+         *             "cached_bars": 0,
+         *             "data_source": "okx_spot",
+         *             "expected_bars": 365,
+         *             "inst_id": "XAAPL-USDT",
+         *             "inst_type": "SPOT",
+         *             "missing": [
+         *               {
+         *                 "end": "2026-11-29T16:00:00Z",
+         *                 "start": "2025-11-29T16:00:00Z"
+         *               }
+         *             ],
+         *             "requests": 4
+         *           }
+         *         ],
+         *         "start_date": "2025-11-29",
+         *         "total_bars": 365,
+         *         "total_requests": 4
+         *       },
+         *       "status": "queued"
+         *     }
+         */
+        CandleBackfillResponse: {
+            job?: components["schemas"]["CandleBackfillProgress"] | null;
+            plan: components["schemas"]["CandleBackfillPlan"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "nothing_to_do" | "queued" | "running" | "succeeded" | "failed";
+        };
+        /**
+         * CandleBackfillWindow
+         * @description 一段缺口：`[start, end)` 内应到的 K 线一根都没有。
+         */
+        CandleBackfillWindow: {
+            /** End */
+            end: string;
+            /** Start */
+            start: string;
         };
         /**
          * CandleSeriesResponse
@@ -8846,6 +9215,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BacktestBatchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_candle_backfill_api_backtests_candle_backfills_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CandleBackfillRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandleBackfillResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_candle_backfill_api_backtests_candle_backfills__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandleBackfillProgress"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plan_candle_backfill_api_backtests_candle_plans_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CandleBackfillRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandleBackfillPlan"];
                 };
             };
             /** @description Validation Error */

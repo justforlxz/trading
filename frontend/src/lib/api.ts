@@ -299,6 +299,7 @@ export function fetchIndicatorSeries(
   bar: CandleBar,
   names: string[],
   params?: Record<string, Record<string, IndicatorParamValue>>,
+  limit?: number,
 ): Promise<IndicatorSeriesResponse> {
   const query = new URLSearchParams({
     inst_id: instId,
@@ -306,6 +307,7 @@ export function fetchIndicatorSeries(
     names: names.join(","),
   });
   if (params && Object.keys(params).length > 0) query.set("params", JSON.stringify(params));
+  if (limit !== undefined) query.set("limit", String(limit));
   return request<IndicatorSeriesResponse>(`/indicators/series?${query.toString()}`);
 }
 

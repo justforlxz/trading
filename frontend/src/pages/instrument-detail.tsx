@@ -6,6 +6,7 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { StreamNotice, StreamTag } from "../components/ui/stream-status";
 import {
+  fetchIndicatorSeries,
   fetchInstrumentAnalysis,
   fetchInstrumentStrategies,
   fetchStrategyVersions,
@@ -24,6 +25,7 @@ import {
   type StrategyVersionDetail,
   type WatchlistResponse,
 } from "../lib/api";
+import type { CandlestickInput, ChartPoint } from "../lib/chart-view";
 import {
   assetTypeLabel,
   formatBeijingTime,
@@ -64,6 +66,8 @@ const DATA_SOURCE_LABELS: Record<string, string> = {
 
 const PLACEHOLDER = "未生成";
 const NOT_SYNCED = "尚未同步";
+/** 没有 K 线时也复用同一个对象：图表按 props 引用比较，每次渲染都换新对象会重置视窗。 */
+const EMPTY_CANDLES: CandlestickInput = { candles: [], overlays: [], gaps: [] };
 /** 同步请求发出后只做有限次重读，避免刷新页面时无限轮询上游。 */
 const SYNC_POLL_DELAYS = [2000, 6000, 12000];
 
@@ -436,6 +440,7 @@ export default function InstrumentDetailPage() {
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [launchSource, setLaunchSource] = useState<BacktestDataSource>("okx_spot");
   const [launchResult, setLaunchResult] = useState<BacktestBatchResponse | null>(null);
+  const [volumeMa, setVolumeMa] = useState<ChartPoint[] | null>(null);
   const { quotes, liveness } = useQuoteStream(instId ? [instId] : []);
 
   useEffect(() => {
@@ -637,6 +642,43 @@ export default function InstrumentDetailPage() {
   const candles = analysis?.candles;
   const indicators = analysis?.indicators;
   const levels = analysis?.levels;
+
+  const analysisBar = analysis?.bar ?? null;
+  const candleCount = candles?.candles.length ?? 0;
+
+  // 成交量均线取后端指标注册表里的 volume_ma（默认 20 期），前端不自己算均线。
+  useEffect(() => {
+    if (!instId || analysisBar === null || candleCount === 0) {
+      setVolumeMa(null);
+      return;
+    }
+    let active = true;
+    // 只取图表实际要画的那一段；接口上限 1000 根。
+    fetchIndicatorSeries(
+      instId,
+      analysisBar,
+      ["volume_ma"],
+      undefined,
+      Math.min(1000, Math.max(1, candleCount)),
+    )
+      .then((value) => {
+        if (!active) return;
+        const row = value.series.find((series) => series.name === "volume_ma");
+        const points: ChartPoint[] = [];
+        for (const point of row?.points ?? []) {
+          const figure = point.values.volume_ma;
+          if (figure === null || figure === undefined) continue;
+          points.push({ time: point.time, value: figure });
+        }
+        setVolumeMa(points.length > 0 ? points : null);
+      })
+      .catch(() => {
+        if (active) setVolumeMa(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [instId, analysisBar, candleCount]);
   const correlations = analysis?.correlations ?? [];
   const linked = analysis?.linked_strategies ?? [];
   const recentLinkedVersionId = analysis?.linked_strategies?.[0]?.strategy_version_id ?? null;
@@ -877,7 +919,7 @@ export default function InstrumentDetailPage() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
                   <CardTitle>K 线与均线</CardTitle>
-                  <CardDescription>开高低收与成交量；均线与缺口来自后端。</CardDescription>
+                  <CardDescription>开高低收与成交量；均线、关键价位与缺口来自后端。</CardDescription>
                 </div>
                 <div
                   className="inline-flex w-full gap-0.5 rounded-md border bg-muted/30 p-0.5 sm:w-auto"
@@ -931,8 +973,25 @@ export default function InstrumentDetailPage() {
                   <i className="h-0.5 w-4 bg-amber-500" aria-hidden="true" />
                   MA60
                 </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="h-2 w-1 bg-muted-foreground/70" aria-hidden="true" />
+                  成交量
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="h-0.5 w-4 bg-muted-foreground" aria-hidden="true" />
+                  量MA20
+                </span>
               </div>
-              <CandlestickChart data={candles ?? { candles: [], overlays: [], gaps: [] }} />
+              <CandlestickChart
+                data={candles ?? EMPTY_CANDLES}
+                reference={{
+                  last: last?.price ?? null,
+                  high20: levels?.high20 ?? null,
+                  low20: levels?.low20 ?? null,
+                }}
+                volumeMa={volumeMa}
+                seriesKey={`${instId}:${analysisBar ?? bar}`}
+              />
               <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 <span>数据源 {candles ? sourceLabel(candles.data_source) : "未生成"}</span>
                 <span aria-hidden="true" className="opacity-50">

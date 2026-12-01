@@ -11,7 +11,7 @@ import type {
   BacktestReplayPoint,
   BacktestTradeRow,
 } from "./api";
-import type { CandlestickInput } from "./candlestick";
+import type { CandlestickInput } from "./chart-view";
 import type { ClosePoint } from "./chart";
 
 /**

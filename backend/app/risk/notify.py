@@ -1,4 +1,11 @@
-"""风控通知设置：五条规则的开关、阈值与通知渠道。
+"""风控通知设置：五条规则的开关与阈值。
+
+## 渠道不在这里配
+
+规则命中后走哪些渠道由 `settings.notifications.subscriptions` 一处决定（`app.events`
+按通道的类型订阅与最低严重度过滤）。本模块曾经另存一份 `risk_notify.<规则>.channels`，
+但没有任何投递路径读它——界面上勾了 telegram、实际只发浏览器。两份渠道配置必然对不上，
+所以删掉这一份，界面与文档都不再提它。
 
 ## 为什么阈值不另立一份
 
@@ -7,7 +14,7 @@
 `stop_distance_atr_multiple`）。再存一份「通知用的阈值」就会出现两个真源：界面改的是
 通知副本，规则判定读的还是旧值，两边永远对不上。
 
-因此本模块只额外保存两件规则判定不需要的东西——**是否评估**与**通知走哪些渠道**。
+因此本模块只额外保存一件规则判定本身不需要的东西——**是否评估**。
 
 ## 关掉的规则不参与判定
 
@@ -33,7 +40,6 @@ from app.risk.exposure import (
 from app.settings import DEFAULT_RISK, load_settings, save_settings
 
 __all__ = [
-    "CHANNELS",
     "NOTIFY_RULES",
     "NotifyConfig",
     "NotifyRule",
@@ -49,9 +55,6 @@ NOTIFY_RULES: tuple[str, ...] = (
     RULE_SINGLE_INSTRUMENT_WEIGHT,
     RULE_MARGIN_USAGE,
 )
-#: 通知渠道。`browser` 是内置能力，`telegram` / `webhook` 需要各自配置接收方。
-CHANNELS: tuple[str, ...] = ("browser", "telegram", "webhook")
-
 #: 规则 → 阈值在设置文档里的键。`None` 表示这条规则没有阈值。
 _THRESHOLD_KEYS: Mapping[str, str | None] = {
     RULE_STOP_MISSING: None,
@@ -64,11 +67,10 @@ _THRESHOLD_KEYS: Mapping[str, str | None] = {
 
 @dataclass(frozen=True, slots=True)
 class NotifyRule:
-    """一条通知规则：开没开、阈值多少、命中后走哪些渠道。"""
+    """一条通知规则：开没开、阈值多少。"""
 
     rule_id: str
     enabled: bool
-    channels: tuple[str, ...]
     threshold: Decimal | None
 
 
@@ -99,7 +101,6 @@ def load_notify_config() -> NotifyConfig:
             NotifyRule(
                 rule_id=rule_id,
                 enabled=bool(item.get("enabled", default["enabled"])),
-                channels=_channels(item.get("channels", default["channels"])),
                 threshold=_threshold(risk, rule_id),
             )
         )
@@ -124,10 +125,7 @@ def save_notify_config(
             raise ValidationError(f"未知的风控规则 {rule_id or '(空)'}")
         rule = by_id[rule_id]
         enabled = _enabled(item.get("enabled", rule.enabled), rule_id)
-        channels = _channels(item.get("channels", rule.channels))
-        if enabled and not channels:
-            raise ValidationError(f"规则 {rule_id} 开启时必须至少选一个通知渠道")
-        by_id[rule_id] = NotifyRule(rule_id, enabled, channels, rule.threshold)
+        by_id[rule_id] = NotifyRule(rule_id, enabled, rule.threshold)
         key = _THRESHOLD_KEYS[rule_id]
         if key is not None and item.get("threshold") is not None:
             thresholds[key] = str(_positive(item.get("threshold"), key))
@@ -139,7 +137,7 @@ def _persist(
     rules: tuple[NotifyRule, ...],
     thresholds: Mapping[str, object],
 ) -> NotifyConfig:
-    """把开关与渠道写进 `risk_notify`，阈值写进它们本来所在的键。
+    """把开关写进 `risk_notify`，阈值写进它们本来所在的键。
 
     以**当前** `risk` 分组为底再覆盖提交的键：`save_settings` 的 `_merged()` 用默认值
     补齐缺失键，只提交 `risk_notify` 会把 `max_order_notional`、`max_daily_loss`、
@@ -148,10 +146,7 @@ def _persist(
 
     payload: dict[str, object] = {
         **load_settings().risk,
-        "risk_notify": {
-            rule.rule_id: {"enabled": rule.enabled, "channels": list(rule.channels)}
-            for rule in rules
-        },
+        "risk_notify": {rule.rule_id: {"enabled": rule.enabled} for rule in rules},
         **thresholds,
     }
     save_settings(risk=payload)
@@ -179,12 +174,3 @@ def _enabled(value: object, rule_id: str) -> bool:
     if not isinstance(value, bool):
         raise ValidationError(f"规则 {rule_id} 的开关必须是布尔值")
     return value
-
-
-def _channels(value: object) -> tuple[str, ...]:
-    """只保留认识的渠道名，顺序按 `CHANNELS` 归一，避免同一份配置出现两种写法。"""
-
-    if not isinstance(value, (list, tuple)):
-        return ()
-    wanted = {item for item in value if isinstance(item, str)}
-    return tuple(name for name in CHANNELS if name in wanted)

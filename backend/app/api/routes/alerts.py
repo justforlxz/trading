@@ -3,6 +3,10 @@
 提醒列表在默认的 `pending` 查询前执行一次规则扫描：扫描是提醒的唯一生成入口，
 由本接口触发，去重键保证同一标的、同一规则、同一 bar 只落一条。首页只读提醒表，
 不在聚合请求里写库。
+
+扫描产出的提醒在事务提交后交给事件总线（`emit_alert`），因此 `risk` / `market` /
+`watchlist` / 价格区间这些扫描类提醒与行情偏离、K 线事件走同一条通知管线；恢复通知
+也在这里发出去，渠道收到的是「已恢复」而不是静默消失。
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from app.api.schemas import (
     AlertListResponse,
     AlertStatusUpdateRequest,
 )
+from app.events import emit_alert
 
 __all__ = ["alerts_router"]
 
@@ -37,7 +42,8 @@ def get_alerts(
     """按状态、类型、级别与标的筛选提醒；默认只返回待处理提醒。"""
 
     if status in (None, "pending"):
-        scan_alerts()
+        for notification in scan_alerts().notifications:
+            emit_alert(notification)
     records, next_cursor = list_alerts(
         status=status,
         type=type,

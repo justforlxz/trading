@@ -1,31 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  changedRules,
-  draftFromConfig,
-  NOTIFY_CHANNELS,
-  ruleCopy,
-  toggleChannel,
-  type RiskNotifyRule,
-} from "./risk-notify";
+import { changedRules, draftFromConfig, ruleCopy, type RiskNotifyRule } from "./risk-notify";
 
 const RULES: RiskNotifyRule[] = [
   {
     rule_id: "stop_missing",
     enabled: true,
-    channels: ["browser"],
     threshold: null,
   },
   {
     rule_id: "high_leverage",
     enabled: true,
-    channels: ["browser", "telegram"],
     threshold: "3",
   },
   {
     rule_id: "margin_usage",
     enabled: false,
-    channels: ["browser"],
     threshold: "70",
   },
 ];
@@ -54,14 +44,6 @@ describe("通知规则文案", () => {
     expect(ruleCopy("stop_missing").unit).toBeNull();
     expect(ruleCopy("stop_distance").unit).toBe("倍 ATR");
   });
-
-  it("渠道固定三种", () => {
-    expect(NOTIFY_CHANNELS.map((item) => item.key)).toEqual([
-      "browser",
-      "telegram",
-      "webhook",
-    ]);
-  });
 });
 
 describe("草稿与提交内容", () => {
@@ -69,7 +51,6 @@ describe("草稿与提交内容", () => {
     const draft = draftFromConfig(RULES);
 
     expect(draft.stop_missing.enabled).toBe(true);
-    expect(draft.high_leverage.channels).toEqual(["browser", "telegram"]);
     expect(draft.margin_usage.enabled).toBe(false);
     expect(draft.high_leverage.threshold).toBe("3");
   });
@@ -104,23 +85,12 @@ describe("草稿与提交内容", () => {
     ]);
   });
 
-  it("渠道改动会被提交，顺序归一", () => {
+  it("提交内容里不出现渠道：渠道由通知订阅决定", () => {
     const draft = draftFromConfig(RULES);
-    draft.high_leverage.channels = toggleChannel(draft.high_leverage.channels, "webhook");
+    draft.high_leverage.enabled = false;
 
     expect(changedRules(RULES, draft)).toEqual([
-      { rule_id: "high_leverage", channels: ["browser", "telegram", "webhook"] },
+      { rule_id: "high_leverage", enabled: false },
     ]);
-  });
-});
-
-describe("渠道开关", () => {
-  it("打开一个渠道时按固定顺序排列", () => {
-    expect(toggleChannel(["telegram"], "webhook")).toEqual(["telegram", "webhook"]);
-    expect(toggleChannel(["webhook"], "browser")).toEqual(["browser", "webhook"]);
-  });
-
-  it("再次点击就取消", () => {
-    expect(toggleChannel(["browser", "telegram"], "browser")).toEqual(["telegram"]);
   });
 });

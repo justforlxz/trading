@@ -45,7 +45,7 @@ def get_risk_exposure() -> RiskExposureResponse:
 
 @risk_exposure_router.get("/risk/notify-config", response_model=RiskNotifyConfigResponse)
 def get_risk_notify_config() -> RiskNotifyConfigResponse:
-    """五条风控通知规则：开关、渠道与阈值。"""
+    """五条风控通知规则：开关与阈值。"""
 
     return _notify_config(load_notify_config())
 
@@ -145,7 +145,6 @@ def _notify_config(view: NotifyConfig) -> RiskNotifyConfigResponse:
             RiskNotifyRuleItem(
                 rule_id=rule.rule_id,
                 enabled=rule.enabled,
-                channels=list(rule.channels),  # type: ignore[arg-type]
                 threshold=_optional_text(rule.threshold),
             )
             for rule in view.rules

@@ -11,6 +11,7 @@ from app.alerts.rules import (
     technical_candidates,
 )
 from app.alerts.service import (
+    AlertNotification,
     AlertRecord,
     list_alerts,
     record_candidate,
@@ -24,6 +25,7 @@ __all__ = [
     "ALERT_TYPES",
     "AlertCandidate",
     "AlertEventRow",
+    "AlertNotification",
     "AlertRecord",
     "list_alerts",
     "record_candidate",

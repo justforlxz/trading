@@ -12765,17 +12765,10 @@
           {
             "rules": [
               {
-                "channels": [
-                  "browser"
-                ],
                 "enabled": true,
                 "rule_id": "stop_missing"
               },
               {
-                "channels": [
-                  "browser",
-                  "telegram"
-                ],
                 "enabled": true,
                 "rule_id": "high_leverage",
                 "threshold": "5"
@@ -12817,20 +12810,8 @@
         "type": "object"
       },
       "RiskNotifyRuleItem": {
-        "description": "一条风控通知规则：开关、渠道与阈值。\n\n阈值为 `null` 的规则（未挂止损）没有可调数字；其余规则的阈值就是敞口计算用的\n那一份，不另存副本。",
+        "description": "一条风控通知规则：开关与阈值。\n\n阈值为 `null` 的规则（未挂止损）没有可调数字；其余规则的阈值就是敞口计算用的\n那一份，不另存副本。命中后走哪些渠道不在这里配：那是设置页「通知」里的通道订阅，\n按提醒类型与最低严重度决定，与具体规则无关。",
         "properties": {
-          "channels": {
-            "items": {
-              "enum": [
-                "browser",
-                "telegram",
-                "webhook"
-              ],
-              "type": "string"
-            },
-            "title": "Channels",
-            "type": "array"
-          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
@@ -12854,8 +12835,7 @@
         },
         "required": [
           "rule_id",
-          "enabled",
-          "channels"
+          "enabled"
         ],
         "title": "RiskNotifyRuleItem",
         "type": "object"
@@ -12864,25 +12844,6 @@
         "additionalProperties": false,
         "description": "单条规则的部分更新；未提交的字段保持原值。",
         "properties": {
-          "channels": {
-            "anyOf": [
-              {
-                "items": {
-                  "enum": [
-                    "browser",
-                    "telegram",
-                    "webhook"
-                  ],
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Channels"
-          },
           "enabled": {
             "anyOf": [
               {
@@ -19314,7 +19275,7 @@
     },
     "/api/risk/notify-config": {
       "get": {
-        "description": "五条风控通知规则：开关、渠道与阈值。",
+        "description": "五条风控通知规则：开关与阈值。",
         "operationId": "get_risk_notify_config_api_risk_notify_config_get",
         "responses": {
           "200": {

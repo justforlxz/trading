@@ -3,7 +3,7 @@
 跨包只允许 `from app.events import ...`，且只发布下面这些：
 
 - `DomainEvent`：事件的形状，推送层构造它；
-- `emit`：全项目唯一的事件入口；
+- `emit`：全项目唯一的事件入口；`emit_alert` 把扫描产出的提醒交给它；
 - `install` / `uninstall`：装配根安装与卸载管线；
 - `build_pipeline` / `build_sinks`：按注册表组装链路与通道；
 - `apply_channels`：通道开关变化时立即生效，不用重启进程；
@@ -21,7 +21,7 @@
 `list_deliveries` 读同一张台账。
 """
 
-from app.events.bus import apply_channels, emit, install, uninstall
+from app.events.bus import apply_channels, emit, emit_alert, install, uninstall
 from app.events.event import DomainEvent
 from app.events.pipeline import build_pipeline
 from app.events.sinks.base import DeliveryResult, NotificationDeliveryRow
@@ -51,6 +51,7 @@ __all__ = [
     "config_from_notifications",
     "digest_of",
     "emit",
+    "emit_alert",
     "install",
     "list_deliveries",
     "record_delivery",

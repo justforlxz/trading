@@ -1,9 +1,11 @@
-"""风控通知设置：五条规则的开关、阈值与渠道。
+"""风控通知设置：五条规则的开关与阈值。
 
-两条必须成立的语义：
+三条必须成立的语义：
 
 1. 关掉的规则**不再评估**（不只是不发通知）——否则页面上的命中条会与通知内容对不上；
-2. 阈值只有一份：弹窗改的就是敞口判定读的那几个键，改完立刻生效。
+2. 阈值只有一份：弹窗改的就是敞口判定读的那几个键，改完立刻生效；
+3. 渠道不在这里配：走哪些通道由 `notifications.subscriptions` 一处决定。存到库里的
+   老配置如果还带着 `channels`，读的时候直接忽略，不需要迁移。
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from app.risk import (
     save_notify_config,
 )
 from app.risk.exposure import PositionRiskInput
+from app.settings import load_settings, save_settings
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 ONE = Decimal("1")
@@ -116,27 +119,40 @@ def test_defaults_are_five_rules_with_margin_usage_off(client: TestClient) -> No
         "margin_usage",
     ]
     assert config.disabled() == frozenset({"margin_usage"})
-    assert all(rule.channels for rule in config.rules)
 
 
-def test_saved_switch_and_channels_survive_a_reread(client: TestClient) -> None:
-    saved = save_notify_config(
-        [
-            {
-                "rule_id": "high_leverage",
-                "enabled": False,
-                "channels": ["browser", "telegram"],
-            }
-        ]
-    )
+def test_saved_switch_survives_a_reread(client: TestClient) -> None:
+    saved = save_notify_config([{"rule_id": "high_leverage", "enabled": False}])
 
     again = load_notify_config()
 
     assert saved == again
     leverage = next(rule for rule in again.rules if rule.rule_id == "high_leverage")
     assert leverage.enabled is False
-    assert leverage.channels == ("browser", "telegram")
     assert "high_leverage" in again.disabled()
+
+
+def test_legacy_channels_key_is_ignored_on_read(client: TestClient) -> None:
+    """老配置里的 `channels` 已经没有读取方：留着也不影响开关与阈值。"""
+
+    settings = load_settings()
+    save_settings(
+        risk={
+            **settings.risk,
+            "risk_notify": {
+                "high_leverage": {"enabled": False, "channels": ["telegram"]},
+            },
+        }
+    )
+
+    config = load_notify_config()
+
+    leverage = next(rule for rule in config.rules if rule.rule_id == "high_leverage")
+    assert leverage.enabled is False
+    assert not hasattr(leverage, "channels")
+    # 保存一次之后，旧键不再被写回。
+    save_notify_config([{"rule_id": "high_leverage", "enabled": True}])
+    assert "channels" not in load_settings().risk["risk_notify"]["high_leverage"]
 
 
 def test_saved_threshold_is_the_one_exposure_reads(client: TestClient) -> None:
@@ -153,11 +169,6 @@ def test_saved_threshold_is_the_one_exposure_reads(client: TestClient) -> None:
 def test_unknown_rule_is_rejected(client: TestClient) -> None:
     with pytest.raises(ValidationError):
         save_notify_config([{"rule_id": "not_a_rule", "enabled": False}])
-
-
-def test_enabled_rule_needs_at_least_one_channel(client: TestClient) -> None:
-    with pytest.raises(ValidationError):
-        save_notify_config([{"rule_id": "stop_missing", "enabled": True, "channels": []}])
 
 
 def test_non_positive_threshold_is_rejected(client: TestClient) -> None:

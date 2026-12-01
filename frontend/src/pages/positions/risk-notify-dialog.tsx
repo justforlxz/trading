@@ -5,10 +5,8 @@ import { Dialog } from "../../components/ui/dialog";
 import {
   changedRules,
   draftFromConfig,
-  NOTIFY_CHANNELS,
   ruleCopy,
   saveRiskNotifyConfig,
-  toggleChannel,
   type NotifyDraft,
   type RiskNotifyRule,
 } from "../../lib/risk-notify";
@@ -22,10 +20,13 @@ export type RiskNotifyDialogProps = {
 };
 
 /**
- * 「风控通知设置」弹窗：五条规则的开关、阈值与通知渠道。
+ * 「风控通知设置」弹窗：五条规则的开关与阈值。
  *
  * 保存只写通知配置——权益、名义、保证金占用都来自账户快照，与这里无关。关掉一条
  * 规则后后端不再评估它，因此页面的命中条会跟着变，这是同一份计算结果，不是两套。
+ *
+ * 走哪些渠道不在这里选：那是设置页「通知」里的通道订阅，按提醒类型与最低严重度
+ * 决定，一处真源。
  */
 export function RiskNotifyDialog({ open, rules, onClose, onSaved }: RiskNotifyDialogProps) {
   const [draft, setDraft] = useState<Record<string, NotifyDraft>>(() => draftFromConfig(rules));
@@ -65,7 +66,7 @@ export function RiskNotifyDialog({ open, rules, onClose, onSaved }: RiskNotifyDi
     <Dialog
       open={open}
       title="风控通知设置"
-      description="规则命中后按选中的渠道通知；关掉的规则不再评估，也不影响持仓页上的数字。"
+      description="规则命中后走设置页「通知」里的渠道订阅；关掉的规则不再评估，也不影响持仓页上的数字。"
       maxWidth="36rem"
       onClose={onClose}
       footer={
@@ -93,7 +94,6 @@ export function RiskNotifyDialog({ open, rules, onClose, onSaved }: RiskNotifyDi
             const copy = ruleCopy(rule.rule_id);
             const current = draft[rule.rule_id] ?? {
               enabled: rule.enabled,
-              channels: [...rule.channels],
               threshold: rule.threshold ?? "",
             };
             return (
@@ -138,22 +138,6 @@ export function RiskNotifyDialog({ open, rules, onClose, onSaved }: RiskNotifyDi
                       <span>{copy.unit}</span>
                     </>
                   )}
-                  <span className="ml-auto flex flex-wrap items-center gap-2">
-                    {NOTIFY_CHANNELS.map((channel) => (
-                      <label key={channel.key} className="flex items-center gap-1">
-                        <input
-                          type="checkbox"
-                          checked={current.channels.includes(channel.key)}
-                          onChange={() =>
-                            patch(rule.rule_id, {
-                              channels: toggleChannel(current.channels, channel.key),
-                            })
-                          }
-                        />
-                        {channel.label}
-                      </label>
-                    ))}
-                  </span>
                 </div>
               </div>
             );

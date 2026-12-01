@@ -90,6 +90,7 @@ from app.market.session import (
     trading_day_of,
 )
 from app.market.sync import (
+    RETENTION_DAYS,
     candle_sources,
     data_range,
     latest_candle,
@@ -97,6 +98,7 @@ from app.market.sync import (
     latest_open_times,
     load_candles,
     load_candles_by_source,
+    require_within_retention,
     sync_candles,
     upsert_candles,
 )
@@ -119,6 +121,7 @@ __all__ = [
     "MIN_RESONANCE_PARTICIPANTS",
     "MIN_SAMPLES",
     "PRICE_MAX_AGE",
+    "RETENTION_DAYS",
     "SESSION_CLOSED",
     "SESSION_POST",
     "SESSION_PRE",
@@ -182,6 +185,7 @@ __all__ = [
     "plan_backfill",
     "primary_source",
     "relative_strength_ratio",
+    "require_within_retention",
     "resonance_strength",
     "rolling_correlation",
     "rolling_sign_agreement",

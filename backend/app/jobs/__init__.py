@@ -16,6 +16,7 @@
 from app.jobs.backfill import BackfillJobView, BackfillQueue
 from app.jobs.candle_refresh import (
     MAX_REFRESH_DAYS,
+    REFRESH_BARS,
     SETTLE_GRACE,
     refresh_due,
     run_candle_refresh,
@@ -63,6 +64,7 @@ __all__ = [
     "INSTRUMENTS_DATASET",
     "MAX_REFRESH_DAYS",
     "OKX_PROVIDER",
+    "REFRESH_BARS",
     "SCOPE_MODES",
     "SETTLE_GRACE",
     "SYNC_DATASETS",

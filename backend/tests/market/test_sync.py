@@ -15,9 +15,11 @@ from app.db import session_scope
 from app.db.engine import get_engine
 from app.exchange import ExchangeError, create_market_data
 from app.market import (
+    RETENTION_DAYS,
     data_range,
     expected_open_times,
     load_candles,
+    require_within_retention,
     sync_candles,
     upsert_candles,
 )
@@ -332,3 +334,78 @@ def test_sync_propagates_upstream_failure_and_writes_nothing(
         port.close()
 
     assert load_candles(SYMBOL, "1h") == []
+
+
+# ------------------------------------------------------------------- 上游保留深度
+
+
+def test_retention_guard_rejects_a_5m_window_older_than_upstream_keeps() -> None:
+    """5m / 15m 上游只保留 180 天：更早的起点直接判错。"""
+
+    assert RETENTION_DAYS["5m"] == RETENTION_DAYS["15m"] == 180
+    with pytest.raises(ValidationError, match="超出上游保留深度（180 天）"):
+        require_within_retention("5m", DAILY_END - timedelta(days=180, seconds=1), DAILY_END)
+
+
+def test_retention_guard_allows_exactly_the_retention_depth() -> None:
+    """正好 180 天就是上游能给的最早一根，不能连它一起拒掉。"""
+
+    require_within_retention("5m", DAILY_END - timedelta(days=180), DAILY_END)
+    require_within_retention("15m", DAILY_END - timedelta(days=180), DAILY_END)
+
+
+def test_retention_guard_ignores_bars_without_a_measured_depth_limit() -> None:
+    """只有实测过深度的周期才设上限；日线能回溯几年，不替上游猜。"""
+
+    require_within_retention("1d", DAILY_END - timedelta(days=3650), DAILY_END)
+    require_within_retention("1h", DAILY_END - timedelta(days=3650), DAILY_END)
+
+
+def test_sync_rejects_a_window_deeper_than_retention_before_any_request() -> None:
+    """AC5：超出保留深度时在发请求之前就拒绝，不逐页空转。"""
+
+    class _SpyPort:
+        """只回答「有没有被调用」；真被调用就说明守卫没拦住。"""
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def history_candles(self, *_args: object, **_kwargs: object) -> list[Bar]:
+            self.calls += 1
+            return []
+
+    port = _SpyPort()
+    with pytest.raises(ValidationError, match="超出上游保留深度"):
+        sync_candles(
+            port,
+            SYMBOL,
+            "5m",
+            DAILY_END - timedelta(days=200),
+            DAILY_END,
+            inst_type="SPOT",
+            asset_type=ASSET_TYPE,
+            source="okx_spot",
+        )
+
+    assert port.calls == 0
+
+
+def test_sync_writes_5m_candles_inside_the_retention_window(market_port) -> None:
+    """保留深度内的 5m 窗口照常取数落库，守卫不误伤。"""
+
+    start = DAILY_END - timedelta(hours=2)
+    result = sync_candles(
+        market_port,
+        SYMBOL,
+        "5m",
+        start,
+        DAILY_END,
+        inst_type="SPOT",
+        asset_type=ASSET_TYPE,
+        source="okx_spot",
+    )
+
+    assert result.pages == 1
+    assert result.downloaded == 24
+    assert len(load_candles(SYMBOL, "5m", start=start, end=DAILY_END)) == 24
+    assert all(bar.confirm for bar in load_candles(SYMBOL, "5m"))

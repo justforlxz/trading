@@ -11,8 +11,9 @@
   注册表按新清单过滤，不需要重启进程；进程启动时按同一份配置装配一次。订阅也一样：
   每次投递现读，保存后下一轮评估就按新配置过滤。
 - **一轮一次投递**。管线在轮次开始时让注册表开一个批次，轮次里的告警都收进这一批，
-  轮次结束时统一投递：同一轮的多条合并成一条摘要，同一 `(标的, 类型)` 在合并窗口内
-  只投一次。没有通道订阅这类告警时，什么也不写——台账只记真实投递。
+  轮次结束时统一投递：同一轮的多条合并成一条摘要，同一 `(标的, 类型, 状态)` 在合并
+  窗口内只投一次——「触发」与「已恢复」是两种通知，不互相顶掉。没有通道订阅这类告警
+  时，什么也不写，只记一行日志——台账只记真实投递，订阅过滤与投递失败因此可区分。
 
 每次投递写一行 `notification_deliveries`（通道、告警、状态、错误、时间），时间取注入
 的时钟，与项目其它模块一致。写台账失败只记录日志，不影响推送本身。
@@ -175,11 +176,19 @@ class SinkRegistry:
                 if subscription is None or subscription.allows(item.alert)
             )
             if not items:
+                # 被订阅挡下的不写台账（台账只记真实投递），但要留一行日志：
+                # 「为什么这条没收到」是订阅说不要，不是投递失败，两者必须能区分。
+                logger.info(
+                    "通道 %s 的订阅过滤掉了本轮 %d 条提醒: types=%s",
+                    sink.name,
+                    len(digest.items),
+                    ",".join(sorted({item.type for item in digest.items})),
+                )
                 continue
             admitted: list[DigestItem] = []
             for item in items:
                 count = self._window.admit(
-                    (sink.name, item.instrument_id, item.type), item.count, moment
+                    (sink.name, item.instrument_id, item.type, item.state), item.count, moment
                 )
                 if count is None:
                     continue

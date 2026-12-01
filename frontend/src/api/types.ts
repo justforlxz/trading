@@ -1184,7 +1184,7 @@ export interface paths {
         };
         /**
          * Get Risk Notify Config
-         * @description 五条风控通知规则：开关、渠道与阈值。
+         * @description 五条风控通知规则：开关与阈值。
          */
         get: operations["get_risk_notify_config_api_risk_notify_config_get"];
         /**
@@ -7313,17 +7313,10 @@ export interface components {
          * @example {
          *       "rules": [
          *         {
-         *           "channels": [
-         *             "browser"
-         *           ],
          *           "enabled": true,
          *           "rule_id": "stop_missing"
          *         },
          *         {
-         *           "channels": [
-         *             "browser",
-         *             "telegram"
-         *           ],
          *           "enabled": true,
          *           "rule_id": "high_leverage",
          *           "threshold": "5"
@@ -7345,14 +7338,13 @@ export interface components {
         };
         /**
          * RiskNotifyRuleItem
-         * @description 一条风控通知规则：开关、渠道与阈值。
+         * @description 一条风控通知规则：开关与阈值。
          *
          *     阈值为 `null` 的规则（未挂止损）没有可调数字；其余规则的阈值就是敞口计算用的
-         *     那一份，不另存副本。
+         *     那一份，不另存副本。命中后走哪些渠道不在这里配：那是设置页「通知」里的通道订阅，
+         *     按提醒类型与最低严重度决定，与具体规则无关。
          */
         RiskNotifyRuleItem: {
-            /** Channels */
-            channels: ("browser" | "telegram" | "webhook")[];
             /** Enabled */
             enabled: boolean;
             /** Rule Id */
@@ -7365,8 +7357,6 @@ export interface components {
          * @description 单条规则的部分更新；未提交的字段保持原值。
          */
         RiskNotifyRuleUpdate: {
-            /** Channels */
-            channels?: ("browser" | "telegram" | "webhook")[] | null;
             /** Enabled */
             enabled?: boolean | null;
             /** Rule Id */

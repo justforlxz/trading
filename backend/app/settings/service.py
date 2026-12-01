@@ -69,14 +69,15 @@ DEFAULT_RISK: dict[str, Any] = {
     "max_margin_usage_pct": "70",
     # 止损距离过近的判定倍数：标记价到止损价不足这么多倍 ATR 就提醒。
     "stop_distance_atr_multiple": "1.0",
-    # 风控通知的开关与渠道。阈值不在这里另存一份：它就是上面那几个 `max_*` 键，
-    # 两个真源会让「界面改了阈值、判定还在用旧值」变成常态。
+    # 风控通知的开关。阈值不在这里另存一份：它就是上面那几个 `max_*` 键，
+    # 两个真源会让「界面改了阈值、判定还在用旧值」变成常态。渠道也不在这里：
+    # 走哪些通道由 `notifications.subscriptions` 一处决定。
     "risk_notify": {
-        "stop_missing": {"enabled": True, "channels": ["browser"]},
-        "stop_distance": {"enabled": True, "channels": ["browser"]},
-        "high_leverage": {"enabled": True, "channels": ["browser"]},
-        "single_instrument_weight": {"enabled": True, "channels": ["browser"]},
-        "margin_usage": {"enabled": False, "channels": ["browser"]},
+        "stop_missing": {"enabled": True},
+        "stop_distance": {"enabled": True},
+        "high_leverage": {"enabled": True},
+        "single_instrument_weight": {"enabled": True},
+        "margin_usage": {"enabled": False},
     },
     "max_daily_loss": "300",
     "liquidation_buffer_pct": "10",

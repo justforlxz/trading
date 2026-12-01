@@ -36,9 +36,6 @@ RiskLevel = Literal["low", "medium", "high"]
 RuleLevel = Literal["warning", "critical"]
 ExposureStatus = Literal["ok", "empty"]
 
-#: 通知渠道；与 `app.risk.notify.CHANNELS` 一致。
-NotifyChannel = Literal["browser", "telegram", "webhook"]
-
 
 class ExposureSummary(BaseModel):
     long_notional: DecimalString
@@ -185,15 +182,15 @@ class PositionRiskConfigResponse(BaseModel):
 
 
 class RiskNotifyRuleItem(BaseModel):
-    """一条风控通知规则：开关、渠道与阈值。
+    """一条风控通知规则：开关与阈值。
 
     阈值为 `null` 的规则（未挂止损）没有可调数字；其余规则的阈值就是敞口计算用的
-    那一份，不另存副本。
+    那一份，不另存副本。命中后走哪些渠道不在这里配：那是设置页「通知」里的通道订阅，
+    按提醒类型与最低严重度决定，与具体规则无关。
     """
 
     rule_id: str
     enabled: bool
-    channels: list[NotifyChannel]
     threshold: DecimalString | None = None
 
 
@@ -210,13 +207,11 @@ class RiskNotifyConfigResponse(BaseModel):
                         {
                             "rule_id": "stop_missing",
                             "enabled": True,
-                            "channels": ["browser"],
                             "threshold": None,
                         },
                         {
                             "rule_id": "high_leverage",
                             "enabled": True,
-                            "channels": ["browser", "telegram"],
                             "threshold": "5",
                         },
                     ]
@@ -233,7 +228,6 @@ class RiskNotifyRuleUpdate(BaseModel):
 
     rule_id: str
     enabled: bool | None = None
-    channels: list[NotifyChannel] | None = None
     threshold: DecimalString | None = None
 
 

@@ -7,6 +7,10 @@
 单条告警按四行固定结构渲染，缺值的整行省掉，不留 `None` 与空行：
 
     {icon} {type_label} · {severity_label}
+
+恢复通知（`status="expired"`）换成中性的一行，不沿用触发时的严重度图标：
+
+    ✅ {type_label} · 已恢复
     {instrument_id}  {price}  {change_pct}
     {detail}
     {time}
@@ -31,6 +35,8 @@ from app.events.sinks.digest import MAX_SUMMARY_ITEMS, DeliveryDigest, DigestIte
 
 __all__ = [
     "MESSAGE_LIMIT",
+    "RECOVERY_ICON",
+    "RECOVERY_LABEL",
     "SEVERITY_ICONS",
     "SEVERITY_LABELS",
     "SUMMARY_ICON",
@@ -71,6 +77,11 @@ SEVERITY_ICONS: dict[str, str] = {
 
 #: 摘要首行的图标：与单条的严重度图标区分开，一眼看出这是合并后的一条。
 SUMMARY_ICON = "📊"
+
+#: 恢复通知的图标与标签。恢复通知说的是「这件事结束了」，沿用触发时的紧急图标与
+#: 严重度标签会让正文自相矛盾（「🚨 持仓风险 · 紧急」＋「条件已恢复」）。
+RECOVERY_ICON = "✅"
+RECOVERY_LABEL = "已恢复"
 
 
 def type_label(value: str) -> str:
@@ -115,8 +126,11 @@ def _lines(digest: DeliveryDigest) -> tuple[list[str], int | None]:
 def _single_lines(digest: DeliveryDigest) -> tuple[list[str], int | None]:
     alert = digest.alert
     severity = _text(alert.get("severity"))
-    header = f"{SEVERITY_ICONS.get(severity, SEVERITY_ICONS['info'])} "
-    header += f"{type_label(_text(alert.get('type')))} · {severity_label(severity)}"
+    if _text(alert.get("status")) == "expired":
+        header = f"{RECOVERY_ICON} {type_label(_text(alert.get('type')))} · {RECOVERY_LABEL}"
+    else:
+        header = f"{SEVERITY_ICONS.get(severity, SEVERITY_ICONS['info'])} "
+        header += f"{type_label(_text(alert.get('type')))} · {severity_label(severity)}"
 
     instrument = _text(alert.get("instrument_id"))
     price = _text(alert.get("price"))
@@ -145,9 +159,12 @@ def _summary_lines(digest: DeliveryDigest) -> tuple[list[str], int | None]:
 def _summary_item(item: DigestItem) -> str:
     alert = item.alert
     severity = _text(alert.get("severity"))
-    icon = SEVERITY_ICONS.get(severity, SEVERITY_ICONS["info"])
+    recovered = _text(alert.get("status")) == "expired"
+    icon = RECOVERY_ICON if recovered else SEVERITY_ICONS.get(severity, SEVERITY_ICONS["info"])
     title = _text(alert.get("title")) or type_label(item.type)
     parts = [f"- {icon} {title}"]
+    if recovered:
+        parts.append(RECOVERY_LABEL)
     if item.instrument_id:
         parts.append(item.instrument_id)
     if item.count > 1:

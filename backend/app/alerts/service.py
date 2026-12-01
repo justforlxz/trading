@@ -8,6 +8,10 @@
 与宏观收益率读数，去重键带「方向 + 级别」而不带 bar（详见 `app.alerts.rules`）。这两类
 规则的触发时机是行情调度收到新数据之后（`scan_market_alerts`），接口的默认扫描
 （`scan_alerts`）也会带上它们，用户打开页面时看到的就是同一份结果。
+
+扫描本身只写库：新建、重新激活与过期都在事务里完成，产出的提醒连同恢复通知一起随
+`ScanResult.notifications` 返回。交给事件总线是装配层（接口与行情调度）的事——提醒域
+不依赖 `app.events`，事件层反过来依赖提醒域，方向固定。
 """
 
 from __future__ import annotations
@@ -59,6 +63,7 @@ from app.strategy import list_user_strategies
 from app.watchlist import tracked_instruments
 
 __all__ = [
+    "AlertNotification",
     "AlertRecord",
     "ScanResult",
     "get_alert",
@@ -108,11 +113,34 @@ class AlertRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class AlertNotification:
+    """一次扫描里要发给通知管线的提醒。
+
+    `alert` 就是 `GET /api/alerts` 的条目形状，事件层原样投递，不重新拼。提醒是
+    触发还是恢复看 `alert["status"]`（`pending` / `expired`）。
+
+    **不带事件层的 `state`**：`dedupe` 中间件按「标的 + 规则」记状态，只放行状态变化。
+    同一规则在下一轮新建一条提醒时状态仍然是「已触发」，那条通知会被当成重复丢掉；
+    这与 K 线来源的约定一致（见 `app.events.middlewares.technical`）。同一状态不重复发
+    由本模块的跃迁判定保证：一条提醒只在新建、重新激活、过期三个时刻产出一次通知。
+    """
+
+    rule_id: str
+    alert: Mapping[str, object]
+    occurred_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class ScanResult:
-    """一次扫描的结果：新插入、重新激活各多少条（合并计入 created）与本次过期数。"""
+    """一次扫描的结果：新插入、重新激活各多少条（合并计入 created）与本次过期数。
+
+    `notifications` 是这一轮要交给通知管线的提醒，由装配层在事务提交之后发出去；
+    扫描本身不碰事件总线。
+    """
 
     created: int
     expired: int
+    notifications: tuple[AlertNotification, ...] = ()
 
 
 def list_alerts(
@@ -256,6 +284,7 @@ def _record_candidates(
     created = 0
     expired = 0
     new_groups: set[tuple[str, str, str | None]] = set()
+    notifications: list[AlertNotification] = []
     with session_scope() as session:
         for candidate in unique.values():
             # 并发扫描会同时看到「不存在」并同时插入；唯一约束是最终保证，
@@ -284,7 +313,8 @@ def _record_candidates(
                         continue
                     setattr(existing, field, value)
                 existing.updated_at = moment
-                queue_event(session, "alert.updated", _row_event(existing), as_of=moment)
+                reopened = _row_event(existing)
+                queue_event(session, "alert.updated", reopened, as_of=moment)
                 record_activity(
                     session=session,
                     event_type="alert.reopened",
@@ -298,12 +328,18 @@ def _record_candidates(
                     },
                     clock=clock,
                 )
+                notifications.append(
+                    AlertNotification(
+                        rule_id=existing.rule_id,
+                        alert=reopened,
+                        occurred_at=moment,
+                    )
+                )
                 created += 1
                 new_groups.add((existing.type, existing.rule_id, existing.instrument_id))
                 continue
-            queue_event(
-                session, "alert.created", _candidate_event(candidate, inserted_id), as_of=moment
-            )
+            created_event = _candidate_event(candidate, inserted_id)
+            queue_event(session, "alert.created", created_event, as_of=moment)
             record_activity(
                 session=session,
                 event_type="alert.created",
@@ -318,13 +354,21 @@ def _record_candidates(
                 },
                 clock=clock,
             )
+            notifications.append(
+                AlertNotification(
+                    rule_id=candidate.rule_id,
+                    alert=created_event,
+                    occurred_at=moment,
+                )
+            )
             created += 1
             new_groups.add((candidate.type, candidate.rule_id, candidate.instrument_id))
 
-        expired = _expire_stale(
+        expired, cleared = _expire_stale(
             session, unique.values(), new_groups, moment, clock=clock, scope=scope
         )
-    return ScanResult(created=created, expired=expired)
+        notifications.extend(cleared)
+    return ScanResult(created=created, expired=expired, notifications=tuple(notifications))
 
 
 def record_candidate(candidate: AlertCandidate) -> dict[str, object] | None:
@@ -506,11 +550,13 @@ def _expire_stale(
     *,
     clock: Clock | None,
     scope: Collection[str],
-) -> int:
+) -> tuple[int, tuple[AlertNotification, ...]]:
     """把这一轮**评估过**、且条件已不再成立的提醒标为过期。
 
     `scope` 是这一轮负责的规则集合：没在里面的规则一个都不能碰——一次只扫大盘的轮次
     没有看技术形态与持仓风险，把它们的待处理提醒判成「已恢复」等于凭空清空用户的提醒。
+    返回值是（本轮过期条数，恢复通知）。恢复通知与触发通知走同一条通知管线，
+    订阅与投递台账对两者的判定完全一致。
     """
 
     current_keys = {candidate.dedup_key for candidate in candidates}
@@ -526,6 +572,7 @@ def _expire_stale(
     # 行锁让并发扫描串行处理同一批旧提醒，避免同一条恢复记录写两次活动。
     rows = list(session.scalars(statement.order_by(AlertEventRow.id).with_for_update()))
     expired = 0
+    cleared: list[AlertNotification] = []
     for row in rows:
         if row.rule_id not in scope:
             # 防御性兜底：不归这一轮维护的提醒，状态由产出方负责，这里不碰。
@@ -555,7 +602,14 @@ def _expire_stale(
             clock=clock,
         )
         expired += 1
-    return expired
+        cleared.append(
+            AlertNotification(
+                rule_id=row.rule_id,
+                alert=_cleared_event(row, moment),
+                occurred_at=moment,
+            )
+        )
+    return expired, tuple(cleared)
 
 
 def _candidate_event(candidate: AlertCandidate, alert_id: str) -> dict[str, object]:
@@ -597,6 +651,21 @@ def _row_event(row: AlertEventRow) -> dict[str, object]:
         "status": row.status,
         "triggered_at": row.triggered_at.isoformat(),
         "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+    }
+
+
+def _cleared_event(row: AlertEventRow, moment: datetime) -> dict[str, object]:
+    """条件恢复的推送载荷：同一条提醒，状态转 `expired`，正文换成一句「已恢复」。
+
+    通道与风险阈值都和当初触发时一致，只是说明不再重复当时的数值——那条数值已经不准了，
+    用户要看的是「这件事结束了」。
+    """
+
+    return {
+        **_row_event(row),
+        "detail": f"提醒「{row.title}」条件已恢复",
+        "status": "expired",
+        "expires_at": moment.isoformat(),
     }
 
 

@@ -3,6 +3,9 @@
  *
  * 五条规则与它们的阈值都由后端给出，这里只负责把规则的英文 id 映射成中文标题与
  * 说明文字，并把提交内容整理成契约需要的形状。页面不判断阈值、不算命中数。
+ *
+ * 不在这里选渠道：规则命中后走哪些通道由设置页「通知」里的通道订阅决定（按提醒类型
+ * 与最低严重度），一处真源。这里曾经有一份按规则的渠道选择，后端从来没有读它。
  */
 
 import type { components } from "../api/types";
@@ -11,14 +14,6 @@ import { request } from "./api";
 export type RiskNotifyConfig = components["schemas"]["RiskNotifyConfigResponse"];
 export type RiskNotifyRule = RiskNotifyConfig["rules"][number];
 export type RiskNotifyUpdate = components["schemas"]["RiskNotifyConfigUpdateRequest"];
-export type NotifyChannel = RiskNotifyRule["channels"][number];
-
-export const NOTIFY_CHANNELS: readonly { key: NotifyChannel; label: string }[] = [
-  { key: "browser", label: "浏览器" },
-  { key: "telegram", label: "Telegram" },
-  { key: "webhook", label: "Webhook" },
-];
-
 export type RuleCopy = {
   title: string;
   description: string;
@@ -87,7 +82,6 @@ export function saveRiskNotifyConfig(rules: RiskNotifyUpdate["rules"]): Promise<
 
 export type NotifyDraft = {
   enabled: boolean;
-  channels: NotifyChannel[];
   /** 输入框里的原文；空字符串表示不改阈值。 */
   threshold: string;
 };
@@ -97,7 +91,6 @@ export function draftFromConfig(rules: readonly RiskNotifyRule[]): Record<string
   for (const rule of rules) {
     draft[rule.rule_id] = {
       enabled: rule.enabled,
-      channels: [...rule.channels],
       threshold: rule.threshold ?? "",
     };
   }
@@ -124,10 +117,6 @@ export function changedRules(
       patch.enabled = current.enabled;
       changed = true;
     }
-    if (!sameChannels(current.channels, rule.channels)) {
-      patch.channels = current.channels;
-      changed = true;
-    }
     const originalThreshold = rule.threshold ?? "";
     if (current.threshold !== originalThreshold && current.threshold.trim() !== "") {
       patch.threshold = current.threshold.trim();
@@ -136,20 +125,4 @@ export function changedRules(
     if (changed) updates.push(patch);
   }
   return updates;
-}
-
-function sameChannels(left: readonly NotifyChannel[], right: readonly NotifyChannel[]): boolean {
-  return left.length === right.length && left.every((name) => right.includes(name));
-}
-
-/** 打开某条规则的开关时至少留一个渠道，否则后端会拒绝保存。 */
-export function toggleChannel(
-  channels: readonly NotifyChannel[],
-  channel: NotifyChannel,
-): NotifyChannel[] {
-  const wanted = channels.includes(channel)
-    ? channels.filter((name) => name !== channel)
-    : [...channels, channel];
-  // 按固定顺序归一：同一份选择不该因为勾选顺序不同而写成两种数组。
-  return NOTIFY_CHANNELS.filter((item) => wanted.includes(item.key)).map((item) => item.key);
 }

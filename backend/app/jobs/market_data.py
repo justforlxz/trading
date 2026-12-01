@@ -42,6 +42,7 @@ from app.equity import (
 from app.equity import resolve_config as resolve_equity_config
 from app.equity import runtime as equity_runtime
 from app.equity import sync as equity_sync
+from app.events import emit_alert
 from app.jobs.candle_refresh import run_candle_refresh
 from app.jobs.on_demand import OnDemandSyncScheduler
 from app.macro import GRANULARITY_DAILY, SyncResult, resolve_config, runtime, sync
@@ -185,6 +186,9 @@ class MarketDataScheduler:
             logger.exception("大盘/组合提醒扫描失败")
             return
         logger.info("大盘/组合提醒扫描完成: created=%d expired=%d", result.created, result.expired)
+        # 事务已经提交：扫描类提醒在这里进同一条通知管线，与行情偏离、K 线事件一致。
+        for notification in result.notifications:
+            emit_alert(notification)
 
     def _loop(self) -> None:
         """等一个周期再跑一次；周期每轮重读，改配置后下一轮生效。"""

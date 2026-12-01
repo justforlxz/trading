@@ -4,8 +4,9 @@
 属于同一轮。同一轮里同 `(标的, 类型)` 的多条告警合并成一条，条数记在 `count` 里；
 三个通道拿到的都是这份内容，因此正文天然一致。
 
-跨轮降频由 `MergeWindow` 负责：同一 `(通道, 标的, 类型)` 在窗口内只投递一次，窗口内
-被挡下的条数累计下来，并进该键下一次投递的 `count`。窗口状态只在进程内存里，重启
+跨轮降频由 `MergeWindow` 负责：同一 `(通道, 标的, 类型, 状态)` 在窗口内只投递一次，
+窗口内被挡下的条数累计下来，并进该键下一次投递的 `count`。状态进键是为了让「触发」与
+「已恢复」各自成一条：恢复通知紧跟触发通知时不该被当成重复项挡下。窗口状态只在进程内存里，重启
 后清空——与管线其它内存状态（规则跃迁、去重）同一约定，不落库、不加定时器。
 """
 
@@ -58,6 +59,12 @@ class DigestItem:
     @property
     def instrument_id(self) -> str:
         return _text(self.alert.get("instrument_id"))
+
+    @property
+    def state(self) -> str:
+        """`pending`（触发）或 `expired`（已恢复）；两者是不同的通知，合并窗口不共享键。"""
+
+        return _text(self.alert.get("status"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,11 +135,11 @@ class MergeWindow:
 
     window: timedelta = DEFAULT_MERGE_WINDOW
     #: 键 → 上一次投递的时刻。
-    last: dict[tuple[str, str, str], datetime] = field(default_factory=dict)
+    last: dict[tuple[str, str, str, str], datetime] = field(default_factory=dict)
     #: 键 → 窗口内被挡下的条数。
-    suppressed: dict[tuple[str, str, str], int] = field(default_factory=dict)
+    suppressed: dict[tuple[str, str, str, str], int] = field(default_factory=dict)
 
-    def admit(self, key: tuple[str, str, str], count: int, moment: datetime) -> int | None:
+    def admit(self, key: tuple[str, str, str, str], count: int, moment: datetime) -> int | None:
         """放行时返回本次要投递的条数（含此前挡下的），不放行时返回 `None`。"""
 
         previous = self.last.get(key)

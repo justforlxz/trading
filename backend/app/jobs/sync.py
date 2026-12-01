@@ -26,6 +26,7 @@ from app.instrument import (
 from app.market import (
     SyncJobView,
     finish_sync_job,
+    require_within_retention,
     start_sync_job,
     sync_candles,
 )
@@ -106,6 +107,9 @@ def run_candle_sync(
     instruments = _resolve_instruments(instrument_ids)
     end = (clock or SystemClock()).now().replace(microsecond=0)
     start = end - timedelta(days=days)
+    # 超出上游保留深度的请求在建任务之前就拒绝：否则会写一条注定失败的流水，然后
+    # 逐页取空页。`sync_candles` 里还有同一道守卫，这里是给接口一个同步的 400。
+    require_within_retention(canonical, start, end)
 
     job = start_sync_job(OKX_PROVIDER, CANDLES_DATASET, clock=clock)
     owned = False

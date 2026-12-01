@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import String, any_, bindparam, func, select, true
@@ -29,6 +29,11 @@ DEFAULT_PAGE_LIMIT = MAX_PAGE_LIMIT
 # 单条 INSERT 的批量上限：PostgreSQL 单条语句最多 65535 个绑定参数，每行 10 个值
 # 约合 6553 行；取 1000 留足余量，保证极大窗口也不会撞上参数上限。
 UPSERT_BATCH_SIZE = 1000
+
+#: 上游历史 K 线的保留深度（天）。OKX `history-candles` 对分钟级周期只保留 180 天：
+#: 2026-12-01 实测 180 天前的起点仍能取回 100 根，185 天起返回空页。更早的区间提前
+#: 拒绝，免得逐页空转到天荒地老。没有登记的周期表示上游没有已知的深度上限。
+RETENTION_DAYS: dict[str, int] = {"5m": 180, "15m": 180}
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +76,26 @@ def require_range(start: datetime, end: datetime) -> None:
         raise ValidationError(f"start 必须早于 end:{start.isoformat()} >= {end.isoformat()}")
 
 
+def require_within_retention(bar: str, start: datetime, end: datetime) -> None:
+    """超出上游保留深度就提前拒绝，一次上游请求都不发。
+
+    深度按窗口上界 `end` 往前算：生产调用方一律传 `end = now`，因此「180 天前」就是
+    真实的保留边界；回填传历史窗口时同一规则退化成「窗口不得长于保留深度」，仍然
+    不会逐页空转。没有登记深度的周期（`1d` 能回溯几年）不设上限，不替上游猜。
+    """
+
+    canonical = normalize_bar_or_raise(bar)
+    days = RETENTION_DAYS.get(canonical)
+    if days is None:
+        return
+    earliest = end - timedelta(days=days)
+    if start < earliest:
+        raise ValidationError(
+            f"{canonical} K 线超出上游保留深度（{days} 天）："
+            f"请求起点 {start.isoformat()} 早于最早可用 {earliest.isoformat()}"
+        )
+
+
 def first_open_time(start: datetime, bar: str, asset_type: str) -> datetime:
     """`[start, end)` 窗口里第一个可能的 open_time（对齐到周期边界）。
 
@@ -111,6 +136,7 @@ def sync_candles(
 
     canonical = normalize_bar_or_raise(bar)
     require_range(start, end)
+    require_within_retention(canonical, start, end)
     if not 1 <= page_limit <= MAX_PAGE_LIMIT:
         raise ValidationError(f"page_limit 必须在 1..{MAX_PAGE_LIMIT} 之间")
     timeframe = Timeframe.parse(canonical)

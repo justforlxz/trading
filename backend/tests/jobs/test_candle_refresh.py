@@ -23,6 +23,7 @@ from app.instrument import sync_instruments
 from app.jobs import (
     DEFAULT_DAYS_BY_BAR,
     MAX_REFRESH_DAYS,
+    REFRESH_BARS,
     SETTLE_GRACE,
     refresh_due,
     run_candle_refresh,
@@ -121,7 +122,7 @@ def _hold(inst_id: str, captured_at: datetime = NOW - timedelta(minutes=5)) -> N
 
 
 def test_stale_candles_of_a_held_instrument_are_submitted(instruments: None) -> None:
-    """AC2：有持仓的标的停更 8 天，1d 与 1h 都要补，且按缺口算窗口。"""
+    """AC2：有持仓的标的停更 8 天，四个周期都要补，且各自按缺口算窗口。"""
 
     upsert_candles([_candle(SPOT_INST_ID, "1d", NOW - timedelta(days=8))])
     _hold(SPOT_INST_ID)
@@ -132,22 +133,28 @@ def test_stale_candles_of_a_held_instrument_are_submitted(instruments: None) -> 
     assert {(target.symbol, target.bar) for target in submitted} == {
         (SPOT_INST_ID, "1d"),
         (SPOT_INST_ID, "1h"),
+        (SPOT_INST_ID, "15m"),
+        (SPOT_INST_ID, "5m"),
     }
-    # 1h 一根都没有 → 按默认窗口补；1d 有 8 天缺口 → 按缺口补。
+    # 1h / 15m / 5m 一根都没有 → 按默认窗口补；1d 有 8 天缺口 → 按缺口补。
     assert scheduler.calls == [
         (SPOT_INST_ID, "1d", 9),
         (SPOT_INST_ID, "1h", DEFAULT_DAYS_BY_BAR["1h"]),
+        (SPOT_INST_ID, "15m", DEFAULT_DAYS_BY_BAR["15m"]),
+        (SPOT_INST_ID, "5m", DEFAULT_DAYS_BY_BAR["5m"]),
     ]
 
 
 def test_watchlist_instruments_are_refreshed_but_fresh_bars_are_not(instruments: None) -> None:
-    """自选也算「价格还在被人用」；刚更新的日线不重复拉。"""
+    """自选也算「价格还在被人用」；刚更新过的周期不重复拉。"""
 
     add_item(SWAP_INST_ID)
     upsert_candles(
         [
             _candle(SWAP_INST_ID, "1d", NOW - timedelta(hours=12)),
             _candle(SWAP_INST_ID, "1h", NOW - timedelta(minutes=1)),
+            _candle(SWAP_INST_ID, "15m", NOW - timedelta(minutes=15)),
+            _candle(SWAP_INST_ID, "5m", NOW - timedelta(minutes=5)),
         ]
     )
     scheduler = RecordingScheduler()
@@ -182,6 +189,28 @@ def test_a_missing_scheduler_skips_the_step(instruments: None) -> None:
     _hold(SPOT_INST_ID)
 
     assert run_candle_refresh(None, clock=_fixed(NOW), attempted={}) == ()
+
+
+def test_intraday_periods_are_refreshed_with_the_retention_window() -> None:
+    """5m / 15m 也在刷新集合里；空序列按上游保留深度（180 天）补一次。"""
+
+    assert {"5m", "15m"} <= set(REFRESH_BARS)
+    assert DEFAULT_DAYS_BY_BAR["5m"] == DEFAULT_DAYS_BY_BAR["15m"] == 180
+    assert refresh_due(None, NOW, "5m") == 180
+    assert refresh_due(None, NOW, "15m") == 180
+
+
+def test_a_missing_5m_series_is_submitted_for_a_held_instrument(instruments: None) -> None:
+    """AC1 / AC2 的调度入口：5m 一根都没有时按 180 天提交一次回填。"""
+
+    _hold(SPOT_INST_ID)
+    scheduler = RecordingScheduler()
+
+    submitted = run_candle_refresh(scheduler, clock=_fixed(NOW), attempted={})
+
+    targets = {(target.symbol, target.bar, target.days) for target in submitted}
+    assert (SPOT_INST_ID, "5m", 180) in targets
+    assert (SPOT_INST_ID, "15m", 180) in targets
 
 
 class _FixedClock:

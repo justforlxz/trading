@@ -51,7 +51,15 @@ BACKOFF_SECONDS = 30.0
 SHUTDOWN_TIMEOUT_SECONDS = 5.0
 
 #: 各周期的默认回看窗口（天）。
-DEFAULT_DAYS_BY_BAR: dict[str, int] = {"1d": 400, "4h": 90, "1h": 30}
+#: 各周期的默认回看窗口（天）。`5m` / `15m` 取上游的保留深度：OKX `history-candles`
+#: 对这两个周期只保留 180 天，再往前请求只会拿到空页。
+DEFAULT_DAYS_BY_BAR: dict[str, int] = {
+    "1d": 400,
+    "4h": 90,
+    "1h": 30,
+    "15m": 180,
+    "5m": 180,
+}
 WATCHLIST_BAR = "1d"
 WATCHLIST_DAYS = DEFAULT_DAYS_BY_BAR[WATCHLIST_BAR]
 

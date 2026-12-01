@@ -135,6 +135,53 @@ def test_candle_sync_rejects_bar_or_days_for_instruments(
     assert "bar 或 days" in response.json()["detail"]
 
 
+def test_candle_sync_rejects_a_window_deeper_than_upstream_retention(
+    client: TestClient, fake_okx: None
+) -> None:
+    """AC5：5m 请求 200 天直接 400，不建任务、不访问上游。"""
+
+    _sync_instruments(client)
+
+    response = client.post(
+        "/api/system/sync",
+        json={
+            "dataset": "candles",
+            "instrument_ids": ["AAPL-USDT-SWAP"],
+            "bar": "5m",
+            "days": 200,
+        },
+    )
+
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert "超出上游保留深度（180 天）" in detail
+    assert latest_sync_job(provider="okx", dataset="candles") is None
+
+
+def test_candle_sync_writes_5m_history_for_requested_symbol(
+    client: TestClient, fake_okx: None
+) -> None:
+    """保留深度内的 5m 走同一条同步路径：分页取数、只写已收盘。"""
+
+    _sync_instruments(client)
+
+    response = client.post(
+        "/api/system/sync",
+        json={
+            "dataset": "candles",
+            "instrument_ids": ["AAPL-USDT-SWAP"],
+            "bar": "5m",
+            "days": 1,
+        },
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["status"] == "succeeded"
+    candles = load_candles("AAPL-USDT-SWAP", "5m", source="okx_swap")
+    assert candles
+    assert all(candle.confirm for candle in candles)
+
+
 def test_upstream_failure_is_recorded_and_health_stale(
     client: TestClient, fake_okx: None, fake_okx_server
 ) -> None:

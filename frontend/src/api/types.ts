@@ -4543,6 +4543,12 @@ export interface components {
             home_layout: string;
             /** Homepage Pinned */
             homepage_pinned?: string[];
+            /** Indicator Params */
+            indicator_params?: {
+                [key: string]: {
+                    [key: string]: number | string | boolean;
+                };
+            };
             /**
              * Price Precision
              * @default 2
@@ -4565,6 +4571,12 @@ export interface components {
             home_layout?: string | null;
             /** Homepage Pinned */
             homepage_pinned?: string[] | null;
+            /** Indicator Params */
+            indicator_params?: {
+                [key: string]: {
+                    [key: string]: number | string | boolean;
+                };
+            } | null;
             /** Price Precision */
             price_precision?: number | null;
         };
@@ -5170,6 +5182,7 @@ export interface components {
          *           "trade_count": 37
          *         }
          *       ],
+         *       "position_cost_px": "224.10",
          *       "quote": {
          *         "last": {
          *           "as_of": "2026-11-13T16:00:00Z",
@@ -5197,6 +5210,8 @@ export interface components {
             levels: components["schemas"]["AnalysisLevels"];
             /** Linked Strategies */
             linked_strategies: components["schemas"]["LinkedBacktest"][];
+            /** Position Cost Px */
+            position_cost_px?: string | null;
             quote: components["schemas"]["AnalysisQuote"];
         };
         /**
@@ -7731,6 +7746,13 @@ export interface components {
          *         "default_bar": "1d",
          *         "home_layout": "cockpit",
          *         "homepage_pinned": [],
+         *         "indicator_params": {
+         *           "macd": {
+         *             "fast": 12,
+         *             "signal": 9,
+         *             "slow": 26
+         *           }
+         *         },
          *         "price_precision": 2
          *       },
          *       "execution": {

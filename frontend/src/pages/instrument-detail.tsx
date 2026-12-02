@@ -6,19 +6,25 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { StreamNotice, StreamTag } from "../components/ui/stream-status";
 import {
+  fetchIndicatorCatalog,
   fetchIndicatorSeries,
   fetchInstrumentAnalysis,
   fetchInstrumentStrategies,
   fetchStrategyVersions,
+  fetchSettings,
   fetchWatchlist,
   okxCandleSource,
   syncInstrument,
+  updateSettings,
   type BacktestBatchResponse,
   type BacktestDataSource,
   type InstrumentAnalysisBar,
   type InstrumentAnalysisCorrelation,
   type InstrumentAnalysisCoverage,
   type InstrumentAnalysisIndicators,
+  type IndicatorDefinition,
+  type IndicatorParamValue,
+  type IndicatorSeries,
   type InstrumentAnalysisLinkedBacktest,
   type InstrumentAnalysisResponse,
   type InstrumentStrategy,
@@ -40,7 +46,17 @@ import {
   preferredLaunchVersionId,
 } from "../lib/strategies";
 import { useQuoteStream } from "../lib/stream-hooks";
+import {
+  CHART_INDICATOR_NAMES,
+  OVERLAY_INDICATOR,
+  indicatorTitle,
+  requestParams,
+  resolveIndicatorParams,
+  seriesByName,
+  type IndicatorParams,
+} from "../lib/chart-panes";
 import { cn } from "../lib/utils";
+import { IndicatorParamsForm } from "./instrument-detail/indicator-params";
 import { InstrumentAlertsCard } from "./instrument-detail/alerts-card";
 import { InstrumentNotifyRulesCard } from "./instrument-detail/notify-rules-card";
 import { BacktestLaunchForm } from "./strategies/backtest-launch-form";
@@ -442,7 +458,39 @@ export default function InstrumentDetailPage() {
   const [launchSource, setLaunchSource] = useState<BacktestDataSource>("okx_spot");
   const [launchResult, setLaunchResult] = useState<BacktestBatchResponse | null>(null);
   const [volumeMa, setVolumeMa] = useState<ChartPoint[] | null>(null);
+  const [indicatorCatalog, setIndicatorCatalog] = useState<IndicatorDefinition[] | null>(null);
+  /** 目录与设置的一次读取是否已经落定：没落定时参数还会变，先不发序列请求。 */
+  const [catalogSettled, setCatalogSettled] = useState(false);
+  const [storedParams, setStoredParams] = useState<Record<string, Record<string, IndicatorParamValue>>>(
+    {},
+  );
+  const [indicatorSeries, setIndicatorSeries] = useState<IndicatorSeries[] | null>(null);
+  const [indicatorSeriesError, setIndicatorSeriesError] = useState<string | null>(null);
+  const [paramsSaving, setParamsSaving] = useState(false);
+  const [paramsError, setParamsError] = useState<string | null>(null);
   const { quotes, liveness } = useQuoteStream(instId ? [instId] : []);
+
+  // 指标参数的真源有两处：可选范围来自 `/api/indicators`，用户选过的值存在设置文档里。
+  // 目录取不到时参数为空，接口按注册表默认值算，副图照样画得出来。
+  useEffect(() => {
+    let active = true;
+    Promise.all([fetchIndicatorCatalog(), fetchSettings()])
+      .then(([catalog, settings]) => {
+        if (!active) return;
+        setIndicatorCatalog(catalog.items);
+        setStoredParams(settings.display.indicator_params ?? {});
+        setCatalogSettled(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        // 目录取不到就按注册表默认值画：参数不可调，但副图照常出图。
+        setIndicatorCatalog(null);
+        setCatalogSettled(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     fetchWatchlist()
@@ -647,39 +695,82 @@ export default function InstrumentDetailPage() {
   const analysisBar = analysis?.bar ?? null;
   const candleCount = candles?.candles.length ?? 0;
 
-  // 成交量均线取后端指标注册表里的 volume_ma（默认 20 期），前端不自己算均线。
+  /**
+   * 一次取齐图表要画的指标：成交量均线、两个副图（MACD / RSI）与主图叠加的布林带。
+   *
+   * 参数只用目录里声明的那些，且只发给本次 `names` 里的指标；多一个键接口就整体 422。
+   * 参数变化时（`requestParams` 的引用会变）重新取一次，前端不自己算指标。
+   */
+  const chartParams = useMemo(
+    () => resolveIndicatorParams(indicatorCatalog ?? [], storedParams),
+    [indicatorCatalog, storedParams],
+  );
+  const chartRequestParams = useMemo(() => requestParams(chartParams), [chartParams]);
+  const chartTitles = useMemo(() => {
+    const titles: Record<string, string> = {};
+    for (const definition of indicatorCatalog ?? []) {
+      const values = chartParams[definition.name];
+      if (values === undefined) continue;
+      titles[definition.name] = indicatorTitle(definition, values);
+    }
+    return titles;
+  }, [indicatorCatalog, chartParams]);
+
   useEffect(() => {
     if (!instId || analysisBar === null || candleCount === 0) {
       setVolumeMa(null);
+      setIndicatorSeries(null);
       return;
     }
+    // 目录与 /analysis 谁先回来不确定：目录没落定时请求会用默认参数，落定后还要按
+    // 存过的参数再取一次，等于白跑一趟，所以先等它。
+    if (!catalogSettled) return;
     let active = true;
     // 只取图表实际要画的那一段；接口上限 1000 根。
     fetchIndicatorSeries(
       instId,
       analysisBar,
-      ["volume_ma"],
-      undefined,
+      ["volume_ma", ...CHART_INDICATOR_NAMES],
+      chartRequestParams,
       Math.min(1000, Math.max(1, candleCount)),
     )
       .then((value) => {
         if (!active) return;
-        const row = value.series.find((series) => series.name === "volume_ma");
+        setIndicatorSeries(value.series);
+        setIndicatorSeriesError(null);
         const points: ChartPoint[] = [];
-        for (const point of row?.points ?? []) {
+        for (const point of seriesByName(value.series, "volume_ma")?.points ?? []) {
           const figure = point.values.volume_ma;
           if (figure === null || figure === undefined) continue;
           points.push({ time: point.time, value: figure });
         }
         setVolumeMa(points.length > 0 ? points : null);
       })
-      .catch(() => {
-        if (active) setVolumeMa(null);
+      .catch((reason: unknown) => {
+        if (!active) return;
+        setVolumeMa(null);
+        setIndicatorSeries(null);
+        setIndicatorSeriesError(loadErrorMessage(reason));
       });
     return () => {
       active = false;
     };
-  }, [instId, analysisBar, candleCount]);
+  }, [instId, analysisBar, candleCount, chartRequestParams, catalogSettled]);
+
+  const chartIndicators = useMemo(
+    () => (indicatorSeries === null ? null : { series: indicatorSeries, titles: chartTitles }),
+    [indicatorSeries, chartTitles],
+  );
+
+  /** 保存参数：写进设置文档，成功后新参数回到 `storedParams`，序列随之重取。 */
+  const applyIndicatorParams = (next: IndicatorParams) => {
+    setParamsSaving(true);
+    setParamsError(null);
+    updateSettings({ display: { indicator_params: requestParams(next) } })
+      .then((settings) => setStoredParams(settings.display.indicator_params ?? {}))
+      .catch((reason: unknown) => setParamsError(loadErrorMessage(reason)))
+      .finally(() => setParamsSaving(false));
+  };
   const correlations = analysis?.correlations ?? [];
   const linked = analysis?.linked_strategies ?? [];
   const recentLinkedVersionId = analysis?.linked_strategies?.[0]?.strategy_version_id ?? null;
@@ -1009,6 +1100,12 @@ export default function InstrumentDetailPage() {
                   <i className="h-0.5 w-4 bg-muted-foreground" aria-hidden="true" />
                   量MA20
                 </span>
+                {seriesByName(indicatorSeries ?? [], OVERLAY_INDICATOR) !== undefined ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <i className="h-0.5 w-4 bg-violet-500" aria-hidden="true" />
+                    {chartTitles[OVERLAY_INDICATOR] ?? "BOLL"}
+                  </span>
+                ) : null}
               </div>
               <CandlestickChart
                 data={candles ?? EMPTY_CANDLES}
@@ -1021,7 +1118,23 @@ export default function InstrumentDetailPage() {
                 }}
                 volumeMa={volumeMa}
                 seriesKey={`${instId}:${analysisBar ?? bar}`}
+                indicators={chartIndicators}
+                costPx={analysis.position_cost_px ?? null}
               />
+              {indicatorSeriesError ? (
+                <p role="alert" className="mt-2 text-xs text-destructive">
+                  副图指标加载失败：{indicatorSeriesError}
+                </p>
+              ) : null}
+              <div className="mt-3">
+                <IndicatorParamsForm
+                  catalog={indicatorCatalog ?? []}
+                  params={chartParams}
+                  saving={paramsSaving}
+                  error={paramsError}
+                  onApply={applyIndicatorParams}
+                />
+              </div>
             </CardContent>
           </Card>
 

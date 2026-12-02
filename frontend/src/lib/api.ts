@@ -44,6 +44,8 @@ export type InstrumentAnalysisCoverage = InstrumentAnalysisResponse["coverage"][
 export type InstrumentAnalysisBar = InstrumentAnalysisResponse["bar"];
 export type InstrumentSyncRequest = components["schemas"]["InstrumentSyncRequest"];
 export type InstrumentSyncResponse = components["schemas"]["InstrumentSyncResponse"];
+export type IndicatorCatalogResponse = components["schemas"]["IndicatorCatalogResponse"];
+export type IndicatorDefinition = components["schemas"]["IndicatorDefinition"];
 export type ConditionCatalogResponse = components["schemas"]["ConditionCatalogResponse"];
 export type ConditionIndicator = components["schemas"]["ConditionIndicator"];
 export type ConditionOutput = components["schemas"]["ConditionOutput"];
@@ -298,6 +300,11 @@ export function fetchCandles(
 /** 回测条件的指标清单：下拉选项、参数默认值与输出列都来自这里，前端不写死。 */
 export function fetchConditionCatalog(): Promise<ConditionCatalogResponse> {
   return request<ConditionCatalogResponse>("/indicators/conditions");
+}
+
+/** 指标目录：参数名、默认值与取值范围都从这里来，前端不写死周期。 */
+export function fetchIndicatorCatalog(): Promise<IndicatorCatalogResponse> {
+  return request<IndicatorCatalogResponse>("/indicators");
 }
 
 export function fetchIndicatorSeries(

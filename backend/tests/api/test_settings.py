@@ -30,6 +30,7 @@ DEFAULT_DISPLAY = {
     "price_precision": 2,
     "home_layout": "cockpit",
     "homepage_pinned": [],
+    "indicator_params": {},
 }
 DEFAULT_RISK_DEFAULTS = {
     "default_leverage": "3",
@@ -681,6 +682,55 @@ def test_equity_symbols_reject_whitespace(client: TestClient) -> None:
 
     assert response.status_code == 400
     assert "空白" in response.json()["detail"]
+
+
+def test_chart_indicator_params_persist_and_fill_defaults(client: TestClient) -> None:
+    """图表指标参数存在设置文档里；只提交一部分参数时其余按注册表默认值补齐。"""
+
+    response = client.patch(
+        "/api/settings",
+        json={"display": {"indicator_params": {"macd": {"fast": 6, "slow": 13, "signal": 5}}}},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["display"]["indicator_params"] == {
+        "macd": {"fast": 6, "slow": 13, "signal": 5}
+    }
+
+    partial = client.patch(
+        "/api/settings",
+        json={"display": {"indicator_params": {"rsi": {"period": 21}}}},
+    )
+    assert partial.status_code == 200, partial.text
+    # 只改 RSI 不覆盖已经存过的 MACD 参数；缺省参数按注册表默认值补齐。
+    assert client.get("/api/settings").json()["display"]["indicator_params"] == {
+        "macd": {"fast": 6, "slow": 13, "signal": 5},
+        "rsi": {"period": 21},
+    }
+
+
+def test_chart_indicator_params_reject_unknown_indicator(client: TestClient) -> None:
+    """未登记的指标名当场 400：存进去之后每次画图都会 422。"""
+
+    response = client.patch(
+        "/api/settings",
+        json={"display": {"indicator_params": {"nope": {"period": 5}}}},
+    )
+
+    assert response.status_code == 400
+    assert "nope" in response.json()["detail"]
+
+
+def test_chart_indicator_params_reject_out_of_range_values(client: TestClient) -> None:
+    """取值区间由指标注册表校验，不在接口层另写一份。"""
+
+    response = client.patch(
+        "/api/settings",
+        json={"display": {"indicator_params": {"rsi": {"period": 0}}}},
+    )
+
+    assert response.status_code == 400
+    assert "period" in response.json()["detail"]
 
 
 def test_equity_scheduler_interval_is_restricted(client: TestClient) -> None:

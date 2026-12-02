@@ -942,6 +942,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notify-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Notify Rules
+         * @description 当前规则文档：自动阈值参数、全局模板与个股覆盖，原样返回。
+         */
+        get: operations["get_notify_rules_api_notify_rules_get"];
+        /**
+         * Put Notify Rules
+         * @description 整份替换规则文档；非法值返回 400 并指出是哪一项。
+         */
+        put: operations["put_notify_rules_api_notify_rules_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notify-rules/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Notify Rule Status
+         * @description 各标的的 ATR、判定周期就绪状态与每条生效规则的阈值。
+         */
+        get: operations["get_notify_rule_status_api_notify_rules_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/opportunities": {
         parameters: {
             query?: never;
@@ -6344,6 +6388,217 @@ export interface components {
             webhook?: components["schemas"]["ChannelSubscriptionUpdate"] | null;
         };
         /**
+         * NotifyRuleStatusResponse
+         * @description 规则状态的完整视图：三个界面区块（ATR 表、板块状态、规则行）一次取齐。
+         * @example {
+         *       "atr_multiple": "1.5",
+         *       "atr_period": 20,
+         *       "auto_threshold": true,
+         *       "instruments": [
+         *         {
+         *           "atr": "6.8337",
+         *           "atr_pct": "1.94",
+         *           "daily_bars": 273,
+         *           "daily_last_bar": "2026-11-30",
+         *           "equivalent_pct": "2.92",
+         *           "inst_id": "AAPL-USDT-SWAP",
+         *           "last_close": "351.5",
+         *           "state": "ok"
+         *         },
+         *         {
+         *           "daily_bars": 0,
+         *           "inst_id": "MSFT-USDT-SWAP",
+         *           "state": "no_daily"
+         *         }
+         *       ],
+         *       "periods": [
+         *         {
+         *           "inst_id": "AAPL-USDT-SWAP",
+         *           "next_close_at": "2026-12-01T23:25:00Z",
+         *           "period": "5m",
+         *           "state": "waiting_close",
+         *           "window_end": "2026-12-01T23:20:00Z",
+         *           "window_start": "2026-12-01T23:15:00Z"
+         *         }
+         *       ],
+         *       "rules": [
+         *         {
+         *           "atr_multiple": "1.5",
+         *           "channels": [
+         *             "telegram",
+         *             "browser"
+         *           ],
+         *           "cooldown_minutes": 10,
+         *           "direction": "both",
+         *           "enabled": true,
+         *           "inst_id": "AAPL-USDT-SWAP",
+         *           "kind": "change_pct",
+         *           "metric_pct": "-0.41",
+         *           "next_close_at": "2026-12-01T23:25:00Z",
+         *           "overridden_keys": [],
+         *           "period": "5m",
+         *           "period_state": "waiting_close",
+         *           "source": "inherit",
+         *           "template_id": "t1",
+         *           "threshold_mode": "atr",
+         *           "threshold_pct": "2.92",
+         *           "threshold_state": "ok",
+         *           "window_end": "2026-12-01T23:20:00Z",
+         *           "window_start": "2026-12-01T23:15:00Z"
+         *         }
+         *       ]
+         *     }
+         */
+        NotifyRuleStatusResponse: {
+            /** Atr Multiple */
+            atr_multiple: string;
+            /** Atr Period */
+            atr_period: number;
+            /** Auto Threshold */
+            auto_threshold: boolean;
+            /** Instruments */
+            instruments: components["schemas"]["RuleInstrumentAtrRow"][];
+            /** Periods */
+            periods: components["schemas"]["PeriodReadinessRow"][];
+            /** Rules */
+            rules: components["schemas"]["NotifyRuleStatusRow"][];
+        };
+        /**
+         * NotifyRuleStatusRow
+         * @description 某标的上一条生效规则：合并后的值 + 来源 + 阈值 + 当前窗口状态。
+         */
+        NotifyRuleStatusRow: {
+            /** Absolute */
+            absolute?: string | null;
+            /** Atr Multiple */
+            atr_multiple?: string | null;
+            /** Channels */
+            channels: string[];
+            /** Cooldown Minutes */
+            cooldown_minutes: number;
+            /** Direction */
+            direction: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Inst Id */
+            inst_id: string;
+            /** Kind */
+            kind: string;
+            /** Metric Pct */
+            metric_pct?: string | null;
+            /** Next Close At */
+            next_close_at?: string | null;
+            /** Overridden Keys */
+            overridden_keys: string[];
+            /** Period */
+            period: string;
+            /** Period State */
+            period_state: string;
+            /** Source */
+            source: string;
+            /** Template Id */
+            template_id: string;
+            /** Threshold Mode */
+            threshold_mode: string;
+            /** Threshold Pct */
+            threshold_pct?: string | null;
+            /** Threshold State */
+            threshold_state: string;
+            /** Window End */
+            window_end?: string | null;
+            /** Window Start */
+            window_start?: string | null;
+        };
+        /**
+         * NotifyRuleTemplate
+         * @description 一条全局规则模板：对全部自选生效，单个标的可用覆盖改其中几个键。
+         * @example {
+         *       "atr_multiple": "1.5",
+         *       "channels": [
+         *         "telegram",
+         *         "browser"
+         *       ],
+         *       "cooldown_minutes": 10,
+         *       "direction": "both",
+         *       "enabled": true,
+         *       "id": "t1",
+         *       "kind": "change_pct",
+         *       "period": "5m",
+         *       "threshold_mode": "atr"
+         *     }
+         */
+        NotifyRuleTemplate: {
+            /** Absolute */
+            absolute?: string | null;
+            /** Atr Multiple */
+            atr_multiple?: string | null;
+            /** Channels */
+            channels: string[];
+            /** Cooldown Minutes */
+            cooldown_minutes: number;
+            /** Direction */
+            direction: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Period */
+            period: string;
+            /** Threshold Mode */
+            threshold_mode: string;
+        };
+        /**
+         * NotifyRulesResponse
+         * @example {
+         *       "atr_multiple": "1.5",
+         *       "atr_period": 20,
+         *       "auto_threshold": true,
+         *       "overrides": {
+         *         "ASTS-USDT-SWAP": [
+         *           {
+         *             "absolute": "3.0",
+         *             "template_id": "t1",
+         *             "threshold_mode": "absolute"
+         *           }
+         *         ]
+         *       },
+         *       "templates": [
+         *         {
+         *           "atr_multiple": "1.5",
+         *           "channels": [
+         *             "telegram",
+         *             "browser"
+         *           ],
+         *           "cooldown_minutes": 10,
+         *           "direction": "both",
+         *           "enabled": true,
+         *           "id": "t1",
+         *           "kind": "change_pct",
+         *           "period": "5m",
+         *           "threshold_mode": "atr"
+         *         }
+         *       ]
+         *     }
+         */
+        NotifyRulesResponse: {
+            /** Atr Multiple */
+            atr_multiple: string;
+            /** Atr Period */
+            atr_period: number;
+            /** Auto Threshold */
+            auto_threshold: boolean;
+            /** Overrides */
+            overrides: {
+                [key: string]: {
+                    [key: string]: unknown;
+                }[];
+            };
+            /** Templates */
+            templates: components["schemas"]["NotifyRuleTemplate"][];
+        };
+        /**
          * Opportunity
          * @description 一条机会记录。
          *
@@ -6698,6 +6953,28 @@ export interface components {
             options?: string[] | null;
             /** Title */
             title: string;
+        };
+        /**
+         * PeriodReadinessRow
+         * @description 某标的某周期的判定就绪状态。
+         *
+         *     `waiting_close` = 当前这根窗口还没收盘（正常状态，判定在它收盘后进行）；
+         *     `no_data` = 该周期一根已收盘 K 线都没有，跳过判定；`stale` = 库里连续两根都没有
+         *     新数据（同步断流），此时不判定，也不拿旧窗口当刚刚发生。
+         */
+        PeriodReadinessRow: {
+            /** Inst Id */
+            inst_id: string;
+            /** Next Close At */
+            next_close_at?: string | null;
+            /** Period */
+            period: string;
+            /** State */
+            state: string;
+            /** Window End */
+            window_end?: string | null;
+            /** Window Start */
+            window_start?: string | null;
         };
         /** Position */
         Position: {
@@ -7367,6 +7644,31 @@ export interface components {
             rule_id: string;
             /** Threshold */
             threshold?: string | null;
+        };
+        /**
+         * RuleInstrumentAtrRow
+         * @description 「自动阈值」表的一行：最新收盘、ATR、ATR 占比与等价幅度。
+         *
+         *     没有已收盘日线的标的（`state="no_daily"`）四个数值全为 `null`：ATR 只能由日线
+         *     算，不用其它周期插值凑，界面按「无日线」标注并要求手动阈值。
+         */
+        RuleInstrumentAtrRow: {
+            /** Atr */
+            atr?: string | null;
+            /** Atr Pct */
+            atr_pct?: string | null;
+            /** Daily Bars */
+            daily_bars: number;
+            /** Daily Last Bar */
+            daily_last_bar?: string | null;
+            /** Equivalent Pct */
+            equivalent_pct?: string | null;
+            /** Inst Id */
+            inst_id: string;
+            /** Last Close */
+            last_close?: string | null;
+            /** State */
+            state: string;
         };
         /**
          * SecretSettings
@@ -10262,6 +10564,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarketSnapshotResponse"];
+                };
+            };
+        };
+    };
+    get_notify_rules_api_notify_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyRulesResponse"];
+                };
+            };
+        };
+    };
+    put_notify_rules_api_notify_rules_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifyRulesResponse"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyRulesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_notify_rule_status_api_notify_rules_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyRuleStatusResponse"];
                 };
             };
         };

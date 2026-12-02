@@ -34,5 +34,8 @@ class SettingsRow(Base):
     data_sources: Mapped[str] = mapped_column(Text, nullable=False)
     # 通知通道开关（`settings.notifications`）；敏感字段只存引用，明文不进这一列。
     notifications: Mapped[str] = mapped_column(Text, nullable=False)
+    # 自选异动规则（`settings.notify_rules`）：全局模板 + 个股覆盖 + ATR 自动阈值。
+    # 形状与取值由 `app.alerts` 校验，本列只存那份 JSON 文档。
+    notify_rules: Mapped[str] = mapped_column(Text, nullable=False)
     okx_api_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)

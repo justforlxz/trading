@@ -11,11 +11,19 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import AwareDatetime
 
 from app.activity import list_activity
-from app.alerts import AlertRecord, list_alerts, scan_alerts, update_alert_status
+from app.alerts import (
+    AlertRecord,
+    list_alerts,
+    scan_alerts,
+    scan_notify_rules,
+    update_alert_status,
+)
 from app.api.schemas import (
     ActivityItem,
     ActivityListResponse,
@@ -26,6 +34,8 @@ from app.api.schemas import (
 from app.events import emit_alert
 
 __all__ = ["alerts_router"]
+
+logger = logging.getLogger(__name__)
 
 alerts_router = APIRouter(tags=["alerts"])
 
@@ -42,8 +52,19 @@ def get_alerts(
     """按状态、类型、级别与标的筛选提醒；默认只返回待处理提醒。"""
 
     if status in (None, "pending"):
+        # 两条扫描入口都要跑：技术/风险/大盘规则负责「状态类」提醒，自选异动规则负责
+        # 「事件类」提醒；打开页面时看到的就是同一份结果，不靠前端自己触发。
         for notification in scan_alerts().notifications:
             emit_alert(notification)
+        # 自选异动规则的扫描单独兜住异常：它读的是另一批 K 线（各判定周期），
+        # 一个坏掉的规则文档不该让整张提醒列表变成 500——那时用户连看都看不到。
+        try:
+            rule_result = scan_notify_rules()
+        except Exception:
+            logger.exception("自选异动规则扫描失败, 本轮只返回已有提醒")
+        else:
+            for notification in rule_result.notifications:
+                emit_alert(notification)
     records, next_cursor = list_alerts(
         status=status,
         type=type,

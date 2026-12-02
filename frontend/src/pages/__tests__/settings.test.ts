@@ -256,8 +256,9 @@ describe("设置页", () => {
 
   it("勾选的通道与接口返回的清单一致", () => {
     const html = render();
-    // 响应里开着 browser 与 telegram：两个复选框勾上，webhook 不勾。
-    expect((html.match(/checked=""/g) ?? []).length).toBe(2);
+    // 响应里开着 browser 与 telegram：两个复选框勾上，webhook 不勾；
+    // 另外那个勾选是「通知规则」区块的「自动阈值 · 启用」，它自己读规则文档，不在本草稿里。
+    expect((html.match(/checked=""/g) ?? []).length).toBe(2 + 1);
     expect(html).toContain("Webhook 通道");
   });
 
@@ -291,8 +292,8 @@ describe("设置页", () => {
     expect(html).toContain('<option value="info" selected="">提示</option>');
     expect(html).toContain('<option value="warning" selected="">警告</option>');
     expect(html).toContain('<option value="critical" selected="">紧急</option>');
-    // 勾选状态来自草稿：browser 两个、telegram 一个，webhook 没有。
-    expect((html.match(/checked=""/g) ?? []).length).toBe(2 + 3 + 0);
+    // 勾选状态来自草稿：browser 两个、telegram 一个，webhook 没有；再加「自动阈值 · 启用」一个。
+    expect((html.match(/checked=""/g) ?? []).length).toBe(2 + 3 + 0 + 1);
   });
 
   it("最近投递逐条展示时间、通道、状态与失败原因", () => {

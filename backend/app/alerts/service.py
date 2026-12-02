@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -232,21 +232,19 @@ def scan_alerts(*, clock: Clock | None = None) -> ScanResult:
     """扫描全部规则（含大盘与组合），写入新提醒并标记已恢复的旧提醒。"""
 
     moment = _moment(clock)
-    return _record_candidates(
-        _all_candidates(moment), moment, clock=clock, scope=SCAN_MANAGED_RULES
-    )
+    return record_candidates(_all_candidates(moment), moment, clock=clock, scope=SCAN_MANAGED_RULES)
 
 
 def scan_market_alerts(*, clock: Clock | None = None) -> ScanResult:
     """只扫大盘异动与组合异动；行情调度收到新的日线后调用它。
 
     单独一条入口只是为了不把风险、技术这些与行情 tick 无关的规则带进每分钟的调度轮次，
-    判定与落库仍走同一个 `_record_candidates`。**判过期的范围必须跟着缩小**：这一轮没有
+    判定与落库仍走同一个 `record_candidates`。**判过期的范围必须跟着缩小**：这一轮没有
     评估技术、价格、数据与风险规则，就不能把它们仍在待处理的提醒当成「条件已恢复」。
     """
 
     moment = _moment(clock)
-    return _record_candidates(
+    return record_candidates(
         _market_and_watchlist_candidates(moment),
         moment,
         clock=clock,
@@ -272,13 +270,19 @@ def _market_and_watchlist_candidates(moment: datetime) -> list[AlertCandidate]:
     return _market_candidates(moment) + _watchlist_candidates(moment)
 
 
-def _record_candidates(
-    candidates: list[AlertCandidate],
+def record_candidates(
+    candidates: Sequence[AlertCandidate],
     moment: datetime,
     *,
     clock: Clock | None,
     scope: Collection[str],
 ) -> ScanResult:
+    """把一批候选写成提醒，返回新建/重新激活、过期与要投递的通知。
+
+    `scope` 是这一轮**负责维护过期**的规则集合：不在里面的规则一条都不碰。规则由
+    用户配置的`watchlist` 异动提醒传空集合——它们是事件，用户处置前不该被扫描清掉。
+    """
+
     unique = {candidate.dedup_key: candidate for candidate in candidates}
 
     created = 0

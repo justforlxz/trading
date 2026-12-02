@@ -129,6 +129,12 @@ export type ResearchNoteUpdateRequest = components["schemas"]["ResearchNoteUpdat
 export type ResearchNoteCreatedResponse = components["schemas"]["ResearchNoteCreatedResponse"];
 export type ResearchNoteUpdatedResponse = components["schemas"]["ResearchNoteUpdatedResponse"];
 export type AlertListResponse = components["schemas"]["AlertListResponse"];
+export type NotifyRulesResponse = components["schemas"]["NotifyRulesResponse"];
+export type NotifyRuleTemplate = components["schemas"]["NotifyRuleTemplate"];
+export type NotifyRuleStatusResponse = components["schemas"]["NotifyRuleStatusResponse"];
+export type NotifyRuleStatusRow = components["schemas"]["NotifyRuleStatusRow"];
+export type NotifyRuleInstrumentAtr = components["schemas"]["RuleInstrumentAtrRow"];
+export type NotifyRulePeriodRow = components["schemas"]["PeriodReadinessRow"];
 export type AlertItem = components["schemas"]["AlertItem"];
 export type AlertStatusUpdateRequest = components["schemas"]["AlertStatusUpdateRequest"];
 export type ActivityListResponse = components["schemas"]["ActivityListResponse"];
@@ -573,4 +579,18 @@ export function fetchNotificationDeliveries(limit = 20): Promise<DeliveryListRes
 /** 系统健康：六项都来自后端已有事实，页面只展示，不补造时间或推断状态。 */
 export function fetchSystemHealth(): Promise<SystemHealthResponse> {
   return request<SystemHealthResponse>("/system/health");
+}
+
+/** 自选异动规则：一份文档整体读写，参数与模板都在里面。 */
+export function fetchNotifyRules(): Promise<NotifyRulesResponse> {
+  return request<NotifyRulesResponse>("/notify-rules");
+}
+
+export function updateNotifyRules(body: NotifyRulesResponse): Promise<NotifyRulesResponse> {
+  return send<NotifyRulesResponse>("/notify-rules", "PUT", body);
+}
+
+/** 规则状态：各标的 ATR、判定周期就绪状态与每条生效规则的阈值，全部由后端算。 */
+export function fetchNotifyRuleStatus(): Promise<NotifyRuleStatusResponse> {
+  return request<NotifyRuleStatusResponse>("/notify-rules/status");
 }

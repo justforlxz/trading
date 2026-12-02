@@ -32,6 +32,7 @@ import {
   ALERT_SEVERITY_OPTIONS,
   ALERT_TYPE_OPTIONS,
 } from "../../lib/alerts";
+import { NotifyRulesCard } from "./notify-rules-card";
 import {
   EQUITY_PROVIDERS,
   NOTIFICATION_CHANNELS,
@@ -708,6 +709,8 @@ export function SettingsView({
             </div>
           </CardContent>
         </Card>
+
+        <NotifyRulesCard />
 
         <Card>
           <CardHeader>

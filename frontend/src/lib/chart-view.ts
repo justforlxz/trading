@@ -8,7 +8,6 @@
  */
 
 import type { InstrumentAnalysisCandle, InstrumentAnalysisCandles } from "./api";
-import { formatBeijingTime } from "./display";
 
 export type ChartGap = InstrumentAnalysisCandles["gaps"][number];
 
@@ -210,17 +209,30 @@ export function priceDigits(values: readonly string[]): number {
   return Math.min(8, 2 + Math.ceil(-Math.log10(smallest)));
 }
 
-/** 刻度与读数条的时间文案：日线只到天，日内到分钟，统一按北京时间。 */
-export function axisTimeLabel(timestamp: number, daily: boolean): string {
-  const iso = new Date(timestamp * 1000).toISOString();
-  // 日线占 24 小时，标签只需要「月-日」；更粗的刻度一并截到这个粒度。
-  const label = formatBeijingTime(iso, !daily);
-  return label.slice(5);
+/**
+ * K 线的时间文案，统一按 UTC。
+ *
+ * 日线的 `open_time` 落在 16:00Z（OKX 的日线边界），按 UTC 显示就是美东那个交易日当日
+ * （09-09），与库里的 `open_time`、SQL 查询和通知正文同一口径；按北京时间渲染会多出一天。
+ * 这是图表唯一的时间格式化入口：时间轴刻度与读数条都从这里取值。
+ */
+export function utcTimeLabel(timestamp: number, withTime = true): string {
+  const date = new Date(timestamp * 1000);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const day = `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+  return withTime ? `${day} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}` : day;
 }
 
-/** 读数条的时间文案：日线到天，日内到分钟。 */
+/** 时间轴刻度：日线只到「月-日」，日内到分钟。 */
+export function axisTimeLabel(timestamp: number, daily: boolean): string {
+  // 日线占 24 小时，标签只需要「月-日」；更粗的刻度一并截到这个粒度。
+  return utcTimeLabel(timestamp, !daily).slice(5);
+}
+
+/** 读数条：日线到天、日内到分钟，并在后面显式标出 `UTC`。 */
 export function readoutTimeLabel(timestamp: number, daily: boolean): string {
-  return formatBeijingTime(new Date(timestamp * 1000).toISOString(), !daily);
+  return `${utcTimeLabel(timestamp, !daily)} UTC`;
 }
 
 /** 序列是否日线级（最小相邻间隔不短于 24 小时）。 */

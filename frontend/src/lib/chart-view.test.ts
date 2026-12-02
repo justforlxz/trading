@@ -13,8 +13,10 @@ import {
   RANGE_PRESETS,
   rangeWindow,
   readoutAt,
+  readoutTimeLabel,
   referenceLines,
   shouldApplyPreset,
+  utcTimeLabel,
   valueByTime,
 } from "./chart-view";
 
@@ -166,16 +168,47 @@ describe("isDailySeries", () => {
   });
 });
 
-describe("axisTimeLabel", () => {
-  it("日线标签只到月日，按北京时间", () => {
-    // 16:00 UTC 是北京时间的次日 00:00。
-    expect(axisTimeLabel(chartTimestamp("2026-06-01T16:00:00Z") as number, true)).toBe("06-02");
+describe("utcTimeLabel", () => {
+  it("16:00Z 是 OKX 日线的边界，按 UTC 显示仍是当日", () => {
+    // 1788969600 = 2026-09-09T16:00:00Z，库里那根日线的 open_time 就是它。
+    expect(utcTimeLabel(1788969600, false)).toBe("2026-09-09");
+    expect(utcTimeLabel(1788969600)).toBe("2026-09-09 16:00");
   });
 
-  it("日内标签带小时分钟，按北京时间", () => {
-    expect(axisTimeLabel(chartTimestamp("2026-06-01T16:00:00Z") as number, false)).toBe(
-      "06-02 00:00",
+  it("00:00Z 按当日显示，不提前一天", () => {
+    expect(utcTimeLabel(chartTimestamp("2026-09-10T00:00:00Z") as number, false)).toBe(
+      "2026-09-10",
     );
+  });
+
+  it("跨月那根仍算当月", () => {
+    expect(utcTimeLabel(chartTimestamp("2026-09-30T16:00:00Z") as number, false)).toBe(
+      "2026-09-30",
+    );
+  });
+
+  it("跨年那根仍算当年", () => {
+    expect(utcTimeLabel(chartTimestamp("2026-12-31T16:00:00Z") as number, false)).toBe(
+      "2026-12-31",
+    );
+  });
+});
+
+describe("axisTimeLabel", () => {
+  it("日线标签只到月日，按 UTC", () => {
+    // 16:00 UTC 是北京时间次日 00:00；按 UTC 渲染才对得上库里的 09-09。
+    expect(axisTimeLabel(1788969600, true)).toBe("09-09");
+  });
+
+  it("日内标签带小时分钟，按 UTC", () => {
+    expect(axisTimeLabel(1788969600, false)).toBe("09-09 16:00");
+  });
+});
+
+describe("readoutTimeLabel", () => {
+  it("读数条在时间后面显式标 UTC", () => {
+    expect(readoutTimeLabel(1788969600, true)).toBe("2026-09-09 UTC");
+    expect(readoutTimeLabel(1788969600, false)).toBe("2026-09-09 16:00 UTC");
   });
 });
 
@@ -198,7 +231,7 @@ describe("readoutAt", () => {
     const readout = readoutAt(candles, 1, overlays, { digits: 2, daily: true });
 
     expect(readout).toEqual({
-      time: "2026-06-03",
+      time: "2026-06-03 UTC",
       open: "102.00",
       high: "104.00",
       low: "98.00",

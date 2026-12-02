@@ -702,6 +702,62 @@ export default function InstrumentDetailPage() {
     navigate(`/watchlist/${encodeURIComponent(nextId)}`);
   };
 
+  /**
+   * 周期与视窗范围同属「看图范围」，一起交给图表渲染在同一行。
+   *
+   * 之前周期在卡片右上、范围在图表右下贴着时间轴，用户只找到周期、找不到范围。
+   */
+  const periodSwitcher = (
+    <div
+      className="inline-flex items-center gap-0.5 rounded-md border bg-muted/30 p-0.5"
+      role="group"
+      aria-label="周期"
+    >
+      {BAR_OPTIONS.map((option) => {
+        const coverage = coverageByBar.get(option.bar);
+        return (
+          <Button
+            key={option.bar}
+            type="button"
+            size="sm"
+            variant={option.bar === bar ? "default" : "ghost"}
+            className="rounded-sm"
+            aria-pressed={option.bar === bar}
+            title={
+              coverage && !coverage.available
+                ? `${BAR_LABELS[option.bar]}：${coverage.unavailable_reason ?? NOT_SYNCED}；切换后触发同步`
+                : `${BAR_LABELS[option.bar]}已同步`
+            }
+            onClick={() => setBar(option.bar)}
+          >
+            {option.label}
+          </Button>
+        );
+      })}
+    </div>
+  );
+
+  /** 图表上方的数据范围说明：保留原有那三句，只是从图表下方移到开关那一行的右侧。 */
+  const chartSummary = (
+    <>
+      <span>数据源 {candles ? sourceLabel(candles.data_source) : "未生成"}</span>
+      <span aria-hidden="true" className="opacity-50">
+        ·
+      </span>
+      <span>
+        {candles && candles.candles.length > 0
+          ? `${candles.candles.length} 根 K 线`
+          : NOT_SYNCED}
+      </span>
+      <span aria-hidden="true" className="opacity-50">
+        ·
+      </span>
+      <span>
+        {candles && candles.gaps.length > 0 ? `${candles.gaps.length} 个缺口` : "无缺口标记"}
+      </span>
+    </>
+  );
+
   return (
     <>
       <div className="mb-4 overflow-x-auto">
@@ -916,38 +972,9 @@ export default function InstrumentDetailPage() {
 
           <Card>
             <CardHeader className="pb-3">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <CardTitle>K 线与均线</CardTitle>
-                  <CardDescription>开高低收与成交量；均线、关键价位与缺口来自后端。</CardDescription>
-                </div>
-                <div
-                  className="inline-flex w-full gap-0.5 rounded-md border bg-muted/30 p-0.5 sm:w-auto"
-                  role="group"
-                  aria-label="周期"
-                >
-                  {BAR_OPTIONS.map((option) => {
-                    const coverage = coverageByBar.get(option.bar);
-                    return (
-                      <Button
-                        key={option.bar}
-                        type="button"
-                        size="sm"
-                        variant={option.bar === bar ? "default" : "ghost"}
-                        className="flex-1 rounded-sm sm:flex-none"
-                        aria-pressed={option.bar === bar}
-                        title={
-                          coverage && !coverage.available
-                            ? `${BAR_LABELS[option.bar]}：${coverage.unavailable_reason ?? NOT_SYNCED}；切换后触发同步`
-                            : `${BAR_LABELS[option.bar]}已同步`
-                        }
-                        onClick={() => setBar(option.bar)}
-                      >
-                        {option.label}
-                      </Button>
-                    );
-                  })}
-                </div>
+              <div>
+                <CardTitle>K 线与均线</CardTitle>
+                <CardDescription>开高低收与成交量；均线、关键价位与缺口来自后端。</CardDescription>
               </div>
             </CardHeader>
             <CardContent>
@@ -984,6 +1011,8 @@ export default function InstrumentDetailPage() {
               </div>
               <CandlestickChart
                 data={candles ?? EMPTY_CANDLES}
+                periods={periodSwitcher}
+                summary={chartSummary}
                 reference={{
                   last: last?.price ?? null,
                   high20: levels?.high20 ?? null,
@@ -992,25 +1021,6 @@ export default function InstrumentDetailPage() {
                 volumeMa={volumeMa}
                 seriesKey={`${instId}:${analysisBar ?? bar}`}
               />
-              <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                <span>数据源 {candles ? sourceLabel(candles.data_source) : "未生成"}</span>
-                <span aria-hidden="true" className="opacity-50">
-                  ·
-                </span>
-                <span>
-                  {candles && candles.candles.length > 0
-                    ? `${candles.candles.length} 根 K 线`
-                    : NOT_SYNCED}
-                </span>
-                <span aria-hidden="true" className="opacity-50">
-                  ·
-                </span>
-                <span>
-                  {candles && candles.gaps.length > 0
-                    ? `${candles.gaps.length} 个缺口`
-                    : "无缺口标记"}
-                </span>
-              </div>
             </CardContent>
           </Card>
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   ColorType,
   CrosshairMode,
@@ -69,6 +69,13 @@ export type CandlestickChartProps = {
    * 缩放与平移。不传时视为同一条序列，预设只在首次拿到数据时应用一次。
    */
   seriesKey?: string;
+  /**
+   * 周期开关由页面给出：与视窗范围同属「看图范围」，渲染在同一行，顺序在范围之前。
+   * 不传时只剩范围开关（回测页只用得上范围）。
+   */
+  periods?: ReactNode;
+  /** 数据范围说明文字，渲染在同一行的最右侧；不传时不占位。 */
+  summary?: ReactNode;
 };
 
 type ChartHandle = {
@@ -263,6 +270,8 @@ export function CandlestickChart({
   reference = null,
   volumeMa = null,
   seriesKey = "",
+  periods,
+  summary,
 }: CandlestickChartProps) {
   const { candles, overlays, gaps, markers } = data;
   const referenceLast = reference?.last ?? null;
@@ -553,13 +562,6 @@ export function CandlestickChart({
     return () => cancelAnimationFrame(frame);
   }, [resolved]);
 
-  if (empty) {
-    return (
-      <p className={cn("py-12 text-center text-sm text-muted-foreground", className)}>
-        尚未同步
-      </p>
-    );
-  }
 
   const readoutItems: Array<{ label: string; value: string; tone?: ChartReadout["tone"] }> =
     readout === null
@@ -578,11 +580,22 @@ export function CandlestickChart({
 
   return (
     <div className={cn("w-full", className)}>
-      <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
+      {/* 两组开关高矮不同（周期按钮 h-8、范围按钮更矮），拉伸到同一行高，顶边才对得齐。 */}
+      <div className="mb-2 flex flex-wrap items-stretch gap-x-3 gap-y-2">
+        {periods ? (
+          <>
+            <div className="shrink-0">{periods}</div>
+            {/* 竖线是装饰分隔，不是文本：用半透明前景色才看得见，`self-center` 保证与按钮中心齐平。 */}
+            <span
+              aria-hidden="true"
+              className="h-5 w-px shrink-0 self-center rounded-full bg-muted-foreground/75"
+            />
+          </>
+        ) : null}
         <div
           role="group"
           aria-label="视窗范围"
-          className="inline-flex items-center gap-1 rounded-md border p-1"
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border p-1"
         >
           {RANGE_PRESETS.map((option) => (
             <button
@@ -601,6 +614,11 @@ export function CandlestickChart({
             </button>
           ))}
         </div>
+        {summary ? (
+          <div className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            {summary}
+          </div>
+        ) : null}
       </div>
 
       <div
@@ -609,12 +627,19 @@ export function CandlestickChart({
         data-testid="candlestick-chart"
         data-visible-bars={visibleBars}
       >
-        <div
-          ref={containerRef}
-          className="h-full w-full"
-          role="img"
-          aria-label={`${label}，共 ${candles.length} 根 K 线`}
-        />
+        {/* 没有 K 线时只把画布换成提示：开关行留在上面，用户还能切回有数据的周期。 */}
+        {empty ? (
+          <p className="flex h-full items-center justify-center text-sm text-muted-foreground">
+            尚未同步
+          </p>
+        ) : (
+          <div
+            ref={containerRef}
+            className="h-full w-full"
+            role="img"
+            aria-label={`${label}，共 ${candles.length} 根 K 线`}
+          />
+        )}
 
         {bands.map((band) => (
           <div

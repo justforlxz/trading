@@ -1,4 +1,4 @@
-"""八个指标的已知答案与边界用例。"""
+"""内置指标的已知答案与边界用例。"""
 
 from decimal import Decimal
 
@@ -8,11 +8,13 @@ from app.indicators import Series, compute
 
 #: 全部内置指标，按注册表列出的顺序（字典序）。
 _NAMES = [
+    "adx",
     "atr",
     "bollinger",
     "change_24h",
     "close",
     "ema",
+    "keltner",
     "macd",
     "rsi",
     "sma",
@@ -95,6 +97,125 @@ def test_atr_uses_true_range_and_wilder_average(make_bars) -> None:
     assert _values(series, "atr")[:2] == [None, None]
     _assert_number(_values(series, "atr")[2], "2.333333333333333333333333333")
     _assert_number(_values(series, "atr")[3], "2.555555555555555555555555556")
+
+
+def test_keltner_bands_are_the_middle_plus_minus_multiplied_atr(make_bars) -> None:
+    """中轨是 EMA，上下轨是中轨加减 mult 倍 ATR；默认高低价上下各 1 时 ATR 恒为 2。"""
+
+    bars = make_bars([1, 2, 3, 4, 5])
+    series = compute("keltner", bars, {"period": 3, "atr_period": 3, "mult": 2})
+
+    assert _values(series, "middle") == [None, None, Decimal(2), Decimal(3), Decimal(4)]
+    assert _values(series, "upper") == [None, None, Decimal(6), Decimal(7), Decimal(8)]
+    assert _values(series, "lower") == [None, None, Decimal(-2), Decimal(-1), Decimal(0)]
+
+
+def test_keltner_width_is_exactly_the_atr_indicator_column(make_bars) -> None:
+    """通道宽度必须等于同一份 ATR 序列乘倍数——另写一份实现就会算出两个值。"""
+
+    bars = make_bars(
+        [10, 11, 12, 11, 13, 12],
+        highs=[11, 13, 12, 13, 15, 14],
+        lows=[9, 10, 11, 9, 11, 10],
+    )
+    bands = compute("keltner", bars, {"period": 2, "atr_period": 3, "mult": 2.25})
+    atr_values = _values(compute("atr", bars, {"period": 3}), "atr")
+
+    width = _values(bands, "upper")
+    middle = _values(bands, "middle")
+    lower = _values(bands, "lower")
+    for upper, center, bottom, atr in zip(width, middle, lower, atr_values, strict=True):
+        if atr is None:
+            assert upper is None
+            assert bottom is None
+            continue
+        assert upper is not None and center is not None and bottom is not None
+        assert abs(upper - center - Decimal("2.25") * atr) < _TOLERANCE
+        assert abs(center - bottom - Decimal("2.25") * atr) < _TOLERANCE
+
+
+def test_keltner_ma_mode_switches_the_middle_line(make_bars) -> None:
+    """`ma_mode=sma` 时中轨是简单均线；两种模式的最后一根必须不同。"""
+
+    bars = make_bars([1, 2, 3, 4, 10])
+    params = {"period": 3, "atr_period": 3, "mult": 1}
+    exponential = compute("keltner", bars, {**params, "ma_mode": "ema"})
+    simple = compute("keltner", bars, {**params, "ma_mode": "sma"})
+
+    assert _values(exponential, "middle")[4] == Decimal("6.5")
+    _assert_number(_values(simple, "middle")[4], "5.666666666666666666666666667")
+    assert _values(exponential, "upper")[4] != _values(simple, "upper")[4]
+
+
+def test_adx_wilder_smoothing_known_values(make_bars) -> None:
+    """period=2 的手算值：先 Wilder 平滑 TR/±DM 得到 ±DI，再由 DX 平滑出 ADX。
+
+    手算依据（测试外独立 Fraction 实现复算）：
+    周期内 smTR=5、sm+DM=2、sm-DM=1 → +DI=40、-DI=20、DX=33.333…；
+    下一根 smTR=5.5、sm+DM=3、sm-DM=0.5 → +DI=54.545…、-DI=9.090…、DX=71.428…；
+    再下一根 smTR=5.75、sm+DM=1.5、sm-DM=1.25 → +DI=26.086…、-DI=21.739…、DX=9.090…；
+    ADX 首值取前两根 DX 的算术平均 52.380…，之后按 Wilder 递推得 30.735…
+    """
+
+    bars = make_bars(
+        [9, 11, 10, 12, 11],
+        highs=[10, 12, 11, 13, 12],
+        lows=[8, 10, 9, 10, 9],
+    )
+    series = compute("adx", bars, {"period": 2})
+
+    plus = _values(series, "plus_di")
+    minus = _values(series, "minus_di")
+    adx = _values(series, "adx")
+
+    assert plus[:2] == [None, None]
+    assert minus[:2] == [None, None]
+    assert adx[:3] == [None, None, None]
+
+    _assert_number(plus[2], "40")
+    _assert_number(minus[2], "20")
+    _assert_number(plus[3], "54.54545454545454545454545455")
+    _assert_number(minus[3], "9.090909090909090909090909091")
+    _assert_number(plus[4], "26.08695652173913043478260870")
+    _assert_number(minus[4], "21.73913043478260869565217391")
+    _assert_number(adx[3], "52.38095238095238095238095238")
+    _assert_number(adx[4], "30.73593073593073593073593074")
+
+
+def test_adx_stays_within_zero_and_one_hundred(make_bars) -> None:
+    """ADX 与 ±DI 都是百分比：无论走势单边还是来回都能落在 0~100。"""
+
+    zigzag = make_bars([10 if index % 2 == 0 else 20 for index in range(60)])
+    trending = make_bars(range(1, 61))
+
+    for bars in (zigzag, trending):
+        series = compute("adx", bars, {"period": 14})
+        for column in ("adx", "plus_di", "minus_di"):
+            for value in _values(series, column):
+                if value is None:
+                    continue
+                assert Decimal(0) <= value <= Decimal(100)
+
+
+def test_adx_flat_market_has_no_direction(make_bars) -> None:
+    """高低点完全不动时没有方向变动，±DI 与 ADX 都是 0，而不是未定义。"""
+
+    series = compute("adx", make_bars([10] * 40), {"period": 14})
+
+    assert _values(series, "plus_di")[14:] == [Decimal(0)] * 26
+    assert _values(series, "minus_di")[14:] == [Decimal(0)] * 26
+    assert _values(series, "adx")[27:] == [Decimal(0)] * 13
+
+
+def test_adx_needs_two_smoothing_windows(make_bars) -> None:
+    """DI 在第一个平滑窗口后成形，ADX 还要再平滑一次，因此 2×period 根之前没有 ADX。"""
+
+    bars = make_bars(range(1, 31))
+
+    # 27 根连 DI 都没成形，注册表按「K 线不足」返回空序列而不是半截结果。
+    assert compute("adx", bars[:27], {"period": 14}).points == ()
+    assert _values(compute("adx", bars[:28], {"period": 14}), "adx")[:27] == [None] * 27
+    assert _values(compute("adx", bars[:28], {"period": 14}), "adx")[27] is not None
 
 
 def test_bollinger_bands_use_population_std(make_bars) -> None:

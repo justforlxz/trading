@@ -54,6 +54,28 @@ const CATALOG: ConditionCatalogResponse = {
       ],
       min_bars: 34,
     },
+    {
+      indicator: "keltner",
+      title: "肯特纳通道",
+      summary: "均线与 ATR 通道",
+      outputs: [
+        { name: "upper", title: "上轨" },
+        { name: "middle", title: "中轨" },
+        { name: "lower", title: "下轨" },
+      ],
+      params: [
+        { name: "period", title: "周期", kind: "int", default: 20, minimum: 1, maximum: 500 },
+        {
+          name: "ma_mode",
+          title: "中轨均线",
+          kind: "string",
+          default: "ema",
+          options: ["ema", "sma"],
+        },
+        { name: "mult", title: "通道倍数", kind: "float", default: 2, minimum: 0.1, maximum: 10 },
+      ],
+      min_bars: 20,
+    },
   ],
 };
 
@@ -216,5 +238,38 @@ describe("条件构造器", () => {
 
     expect(html).toContain("指标清单加载失败");
     expect(html).not.toContain("<option value=\"rsi::rsi\"");
+  });
+});
+
+
+describe("字符串参数用下拉选择", () => {
+  it("肯特纳的中轨均线渲染成下拉，选项就是后端给的白名单", () => {
+    const draft = defaultDraft(CATALOG);
+    draft.entry.rows[0] = {
+      left: {
+        indicator: "keltner",
+        output: "upper",
+        params: { period: "20", ma_mode: "ema", mult: "2" },
+      },
+      op: "gt",
+      right: { kind: "value", value: "0" },
+    };
+
+    const html = render({}, draft);
+
+    expect(html).toMatch(/<select[^>]*aria-label="中轨均线"/);
+    expect(html).toContain('<option value="ema" selected="">ema</option>');
+    expect(html).toContain('<option value="sma">sma</option>');
+    // 数值参数仍然是输入框，不会被一起改成下拉。
+    expect(html).toMatch(/aria-label="通道倍数"|中轨均线[\s\S]*通道倍数/);
+  });
+});
+
+describe("比较方式包含等于", () => {
+  it("比较方式下拉里有「大于等于」，ADX >= 30 因此可配", () => {
+    const html = render();
+
+    expect(html).toContain('<option value="gte">大于等于</option>');
+    expect(html).toContain('<option value="lte">小于等于</option>');
   });
 });

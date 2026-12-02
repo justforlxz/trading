@@ -125,12 +125,20 @@ def test_catalog_is_generated_from_registry(client: TestClient) -> None:
     expected = list_definitions()
     assert [item["name"] for item in items] == [row.name for row in expected]
     assert len(items) == len(expected)
-    assert len(items) == 11
+    assert len(items) == 13
 
     for item in items:
         assert set(item) == {"name", "title", "summary", "params", "outputs", "min_bars"}
         for spec in item["params"]:
-            assert set(spec) == {"name", "title", "kind", "default", "minimum", "maximum"}
+            assert set(spec) == {
+                "name",
+                "title",
+                "kind",
+                "default",
+                "minimum",
+                "maximum",
+                "options",
+            }
 
     rsi = next(item for item in items if item["name"] == "rsi")
     assert rsi["min_bars"] == 15
@@ -148,10 +156,10 @@ def test_catalog_unknown_subpath_is_not_found(client: TestClient) -> None:
     assert response.json()["detail"]
 
 
-def test_condition_catalog_publishes_the_eight_backtest_indicators(
+def test_condition_catalog_publishes_every_backtest_indicator(
     client: TestClient,
 ) -> None:
-    """回测条件的指标清单就是用户确认的八个，顺序与清单一致（AC5）。"""
+    """回测条件的指标清单与注册表同源，顺序与清单一致。"""
 
     response = client.get("/api/indicators/conditions")
 
@@ -166,6 +174,8 @@ def test_condition_catalog_publishes_the_eight_backtest_indicators(
         "change_24h",
         "macd",
         "bollinger",
+        "keltner",
+        "adx",
     ]
     for item in items:
         assert set(item) == {"indicator", "title", "summary", "outputs", "params", "min_bars"}
@@ -274,6 +284,90 @@ def test_series_echoes_default_params(indicator_data: TestClient) -> None:
     body = get_series(indicator_data, names="sma").json()
 
     assert body["series"][0]["params"] == {"period": 20}
+
+
+def test_catalog_publishes_keltner_and_adx_with_full_param_definitions(
+    client: TestClient,
+) -> None:
+    """AC1：目录里出现 keltner 与 adx，参数名、类型、默认值与上下限齐全。"""
+
+    items = {item["name"]: item for item in client.get("/api/indicators").json()["items"]}
+
+    keltner = items["keltner"]
+    assert keltner["outputs"] == ["upper", "middle", "lower"]
+    assert keltner["min_bars"] == 20
+    assert [(param["name"], param["kind"], param["default"]) for param in keltner["params"]] == [
+        ("period", "int", 20),
+        ("ma_mode", "string", "ema"),
+        ("atr_period", "int", 20),
+        ("mult", "float", 2.0),
+    ]
+    ma_mode = keltner["params"][1]
+    assert ma_mode["options"] == ["ema", "sma"]
+    # 字符串参数没有数值区间：上下限留空，不用 0 充数。
+    assert ma_mode["minimum"] is None
+    assert ma_mode["maximum"] is None
+    assert {param["name"]: (param["minimum"], param["maximum"]) for param in keltner["params"]} == {
+        "period": (1.0, 500.0),
+        "ma_mode": (None, None),
+        "atr_period": (1.0, 500.0),
+        "mult": (0.1, 10.0),
+    }
+
+    adx = items["adx"]
+    assert adx["outputs"] == ["adx", "plus_di", "minus_di"]
+    assert adx["min_bars"] == 28
+    assert [(param["name"], param["kind"], param["default"]) for param in adx["params"]] == [
+        ("period", "int", 14)
+    ]
+    assert (adx["params"][0]["minimum"], adx["params"][0]["maximum"]) == (1.0, 500.0)
+
+
+def test_series_serves_keltner_and_adx_with_every_output(indicator_data: TestClient) -> None:
+    """AC3 的接口一半：KC 三轨与 ADX 三列都能取到，ADX 全部落在 0~100。"""
+
+    response = get_series(indicator_data, names="keltner,adx")
+
+    assert response.status_code == 200
+    series = {item["name"]: item for item in response.json()["series"]}
+    assert set(series) == {"keltner", "adx"}
+    last = series["keltner"]["points"][-1]["values"]
+    assert set(last) == {"upper", "middle", "lower"}
+    assert set(series["adx"]["points"][-1]["values"]) == {"adx", "plus_di", "minus_di"}
+
+    for point in series["adx"]["points"]:
+        for value in point["values"].values():
+            assert value is None or Decimal(0) <= Decimal(value) <= Decimal(100)
+
+
+def test_series_keltner_bands_match_the_atr_series(indicator_data: TestClient) -> None:
+    """AC2：上下轨到中轨的距离等于 mult × 同参数 ATR，逐点一致。"""
+
+    body = get_series(
+        indicator_data,
+        names="keltner,atr",
+        params='{"atr":{"period":20}}',
+    ).json()
+    series = {item["name"]: item for item in body["series"]}
+    bands = {point["time"]: point["values"] for point in series["keltner"]["points"]}
+    atr = {point["time"]: point["values"]["atr"] for point in series["atr"]["points"]}
+
+    mult = Decimal(str(series["keltner"]["params"]["mult"]))
+    tolerance = Decimal("1e-9")
+    checked = 0
+    for time, values in bands.items():
+        width_source = atr[time]
+        upper, middle, lower = values["upper"], values["middle"], values["lower"]
+        if width_source is None:
+            assert upper is None and middle is None and lower is None
+            continue
+        width = mult * Decimal(width_source)
+        assert abs(Decimal(upper) - Decimal(middle) - width) < tolerance
+        assert abs(Decimal(middle) - Decimal(lower) - width) < tolerance
+        checked += 1
+
+    # 用例不是空转：默认 20 根热身之后确实有可校验的点。
+    assert checked >= SEEDED_BARS - 20
 
 
 def test_series_params_override_changes_values(indicator_data: TestClient) -> None:

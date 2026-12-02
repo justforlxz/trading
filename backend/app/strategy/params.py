@@ -30,10 +30,11 @@ def _checked(spec: Param, value: ParamValue) -> ParamValue:
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise ValidationError(f"{spec.name} 必须是数值, 实际 {value!r}")
         number = float(value)
-    if not spec.minimum <= number <= spec.maximum:
-        raise ValidationError(
-            f"{spec.name} 必须在 {spec.minimum} 到 {spec.maximum} 之间, 实际 {number}"
-        )
+    minimum, maximum = spec.minimum, spec.maximum
+    if minimum is None or maximum is None:
+        raise InvariantViolation(f"参数 {spec.name} 缺少取值范围")
+    if not minimum <= number <= maximum:
+        raise ValidationError(f"{spec.name} 必须在 {minimum} 到 {maximum} 之间, 实际 {number}")
     return number
 
 

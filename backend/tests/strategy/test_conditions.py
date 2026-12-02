@@ -13,13 +13,18 @@ from typing import Any
 
 import pytest
 
-from app.core import Bar, Timeframe
-from app.strategy import ConditionIndicator, ConditionOutput, condition_catalog, signal_series
+from app.core import Bar, Timeframe, ValidationError
+from app.strategy import (
+    ConditionIndicator,
+    ConditionOutput,
+    condition_catalog,
+    signal_series,
+)
 from app.strategy.rules import normalize_rule
 
 _START = datetime(2026, 1, 1, tzinfo=UTC)
 
-#: 用户确认的八个指标，顺序即清单顺序。
+#: 回测条件可用的指标清单，顺序即清单顺序。
 _CONFIRMED = [
     ("rsi", "RSI"),
     ("close", "收盘价"),
@@ -29,6 +34,8 @@ _CONFIRMED = [
     ("change_24h", "24H 涨跌幅"),
     ("macd", "MACD"),
     ("bollinger", "布林带"),
+    ("keltner", "肯特纳通道"),
+    ("adx", "ADX"),
 ]
 
 
@@ -68,7 +75,7 @@ def close_cross(op: str, value: int | float) -> dict[str, Any]:
 # ---------------------------------------------------------------- 指标清单
 
 
-def test_catalog_is_exactly_the_eight_confirmed_indicators() -> None:
+def test_catalog_is_exactly_the_confirmed_indicators() -> None:
     items = condition_catalog()
 
     assert [item.name for item in items] == [name for name, _ in _CONFIRMED]
@@ -125,6 +132,115 @@ def test_catalog_min_bars_matches_the_registry() -> None:
     assert by_name["close"].min_bars == 1
 
 
+def test_catalog_exposes_every_keltner_band_and_every_adx_column() -> None:
+    """KC 三个输出、ADX 三个输出都能单独选到；选择是按列而不是按指标名。"""
+
+    by_name = {item.name: item for item in condition_catalog()}
+
+    assert [(output.name, output.title) for output in by_name["keltner"].outputs] == [
+        ("upper", "上轨"),
+        ("middle", "中轨"),
+        ("lower", "下轨"),
+    ]
+    assert [(output.name, output.title) for output in by_name["adx"].outputs] == [
+        ("adx", "ADX"),
+        ("plus_di", "+DI"),
+        ("minus_di", "-DI"),
+    ]
+
+
+def test_two_keltner_conditions_keep_their_own_mult() -> None:
+    """AC4 的后端一半：同一指标配两次（2.25 与 3.25）参数互不覆盖。"""
+
+    rule, _ = normalize_rule(
+        {
+            "entry": {
+                "logic": "and",
+                "conditions": [
+                    {
+                        "left": {"indicator": "keltner", "output": "upper", "mult": 2.25},
+                        "op": "gt",
+                        "right": {"value": 0},
+                    },
+                    {
+                        "left": {"indicator": "keltner", "output": "upper", "mult": 3.25},
+                        "op": "gt",
+                        "right": {"value": 0},
+                    },
+                    {
+                        "left": {"indicator": "adx", "output": "adx"},
+                        "op": "gt",
+                        "right": {"value": 30},
+                    },
+                ],
+            },
+            "exit": {
+                "logic": "or",
+                "conditions": [{"left": {"indicator": "close"}, "op": "lt", "right": {"value": 1}}],
+            },
+        },
+        timeframe="15m",
+        direction="long_only",
+    )
+
+    first, second, third = rule["entry"]["conditions"]
+
+    assert first["left"] == {
+        "indicator": "keltner",
+        "output": "upper",
+        "period": 20,
+        "ma_mode": "ema",
+        "atr_period": 20,
+        "mult": 2.25,
+    }
+    assert second["left"]["mult"] == 3.25
+    assert second["left"]["period"] == 20
+    assert second["left"]["ma_mode"] == "ema"
+    assert third["left"] == {
+        "indicator": "adx",
+        "output": "adx",
+        "period": 14,
+    }
+    assert third["right"] == {"value": 30}
+
+
+def test_keltner_and_adx_conditions_evaluate_without_future_data() -> None:
+    """两个新指标接进条件求值后同样只看当根与上一根。"""
+
+    rule, _ = normalize_rule(
+        {
+            "entry": {
+                "logic": "and",
+                "conditions": [
+                    {
+                        "left": {"indicator": "keltner", "output": "upper"},
+                        "op": "gt",
+                        "right": {"value": 0},
+                    },
+                    {
+                        "left": {"indicator": "adx", "output": "adx"},
+                        "op": "gt",
+                        "right": {"value": 10},
+                    },
+                ],
+            },
+            "exit": {
+                "logic": "or",
+                "conditions": [{"left": {"indicator": "close"}, "op": "lt", "right": {"value": 1}}],
+            },
+        },
+        timeframe="15m",
+        direction="long_only",
+    )
+
+    history = [10 + index for index in range(40)]
+    without_future = signal_series(rule["entry"], make_bars(history, bar="15m"))
+    with_future = signal_series(rule["entry"], make_bars([*history, 999], bar="15m"))
+
+    assert with_future[: len(history)] == without_future
+    assert any(without_future)
+
+
 # ---------------------------------------------------------------- 穿越边界
 
 
@@ -168,6 +284,89 @@ def test_plain_comparison_holds_on_every_bar_it_is_true() -> None:
     signals = signal_series(group(close_cross("lt", 10)), make_bars([9, 10, 9]))
 
     assert signals == (True, False, True)
+
+
+def test_gte_and_lte_compare_inclusively() -> None:
+    """「大于等于 / 小于等于」把相等算成立：ADX >= 30 必须在恰好 30 时也成立。"""
+
+    bars = make_bars([9, 10, 11])
+
+    assert signal_series(group(close_cross("gte", 10)), bars) == (False, True, True)
+    assert signal_series(group(close_cross("lte", 10)), bars) == (True, True, False)
+
+
+def test_gte_holds_on_every_bar_at_or_above() -> None:
+    """不是穿越：连续三根都在上方时三根都成立。"""
+
+    signals = signal_series(group(close_cross("gte", 10)), make_bars([10, 11, 12]))
+
+    assert signals == (True, True, True)
+
+
+def test_adx_gte_30_is_accepted_and_evaluated() -> None:
+    """AC4 要的写法：`adx >= 30` 能通过规范化，并且逐根求值。"""
+
+    rule, _ = normalize_rule(
+        {
+            "entry": {
+                "logic": "and",
+                "conditions": [
+                    {
+                        "left": {"indicator": "adx", "output": "adx"},
+                        "op": "gte",
+                        "right": {"value": 30},
+                    }
+                ],
+            },
+            "exit": {
+                "logic": "or",
+                "conditions": [{"left": {"indicator": "close"}, "op": "lt", "right": {"value": 1}}],
+            },
+        },
+        timeframe="15m",
+        direction="long_only",
+    )
+
+    assert rule["entry"]["conditions"][0]["op"] == "gte"
+    assert rule["entry"]["conditions"][0]["left"] == {
+        "indicator": "adx",
+        "output": "adx",
+        "period": 14,
+    }
+
+    signals = signal_series(rule["entry"], make_bars(range(1, 41), bar="15m"))
+
+    # 28 根之前 ADX 还没成形，一律不成立；成形之后单调上涨会把 ADX 顶到 30 以上。
+    assert signals[:27] == (False,) * 27
+    assert signals[27:] == (True,) * (len(signals) - 27)
+
+
+def test_operator_error_message_lists_the_inclusive_comparisons() -> None:
+    """不支持时给出的可选值里必须包含新运算符，用户据此能改对。"""
+
+    with pytest.raises(ValidationError, match="gte"):
+        normalize_rule(
+            {
+                "entry": {
+                    "logic": "and",
+                    "conditions": [
+                        {
+                            "left": {"indicator": "adx", "output": "adx"},
+                            "op": "bogus",
+                            "right": {"value": 30},
+                        }
+                    ],
+                },
+                "exit": {
+                    "logic": "or",
+                    "conditions": [
+                        {"left": {"indicator": "close"}, "op": "lt", "right": {"value": 1}}
+                    ],
+                },
+            },
+            timeframe="15m",
+            direction="long_only",
+        )
 
 
 # ---------------------------------------------------------------- 不使用未来数据

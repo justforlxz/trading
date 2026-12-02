@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ConditionCatalogResponse } from "./api";
 import {
+  OPERATOR_OPTIONS,
   buildRule,
   defaultDraft,
   draftFromRuleJson,
@@ -88,6 +89,29 @@ const CATALOG: ConditionCatalogResponse = {
       ],
       min_bars: 21,
     },
+    {
+      indicator: "keltner",
+      title: "肯特纳通道",
+      summary: "均线与 ATR 通道",
+      outputs: [
+        { name: "upper", title: "上轨" },
+        { name: "middle", title: "中轨" },
+        { name: "lower", title: "下轨" },
+      ],
+      params: [
+        { name: "period", title: "周期", kind: "int", default: 20, minimum: 1, maximum: 500 },
+        {
+          name: "ma_mode",
+          title: "中轨均线",
+          kind: "string",
+          default: "ema",
+          options: ["ema", "sma"],
+        },
+        { name: "atr_period", title: "ATR 周期", kind: "int", default: 20, minimum: 1, maximum: 500 },
+        { name: "mult", title: "通道倍数", kind: "float", default: 2, minimum: 0.1, maximum: 10 },
+      ],
+      min_bars: 20,
+    },
   ],
 };
 
@@ -149,6 +173,9 @@ describe("指标选项来自后端清单", () => {
       "布林带(20,2) · 上轨",
       "布林带(20,2) · 中轨",
       "布林带(20,2) · 下轨",
+      "肯特纳通道(20,ema,20,2) · 上轨",
+      "肯特纳通道(20,ema,20,2) · 中轨",
+      "肯特纳通道(20,ema,20,2) · 下轨",
     ]);
     expect(options.map((option) => [option.indicator, option.output])).toEqual([
       ["rsi", "rsi"],
@@ -160,6 +187,9 @@ describe("指标选项来自后端清单", () => {
       ["bollinger", "upper"],
       ["bollinger", "middle"],
       ["bollinger", "lower"],
+      ["keltner", "upper"],
+      ["keltner", "middle"],
+      ["keltner", "lower"],
     ]);
     expect(new Set(options.map((option) => option.value)).size).toBe(options.length);
   });
@@ -477,5 +507,184 @@ describe("已有版本回填", () => {
       "entry.0.right.value": "比较值不能为空",
       "exit.0.right.value": "比较值不能为空",
     });
+  });
+});
+
+
+describe("同一指标出现多次与字符串参数", () => {
+  it("两条肯特纳条件各自带自己的 mult，参数互不串", () => {
+    const built = buildRule(
+      draft({
+        entry: {
+          logic: "and",
+          rows: [
+            {
+              left: {
+                indicator: "keltner",
+                output: "upper",
+                params: { period: "20", ma_mode: "ema", atr_period: "20", mult: "2.25" },
+              },
+              op: "gt",
+              right: { kind: "value", value: "0" },
+            },
+            {
+              left: {
+                indicator: "keltner",
+                output: "upper",
+                params: { period: "20", ma_mode: "sma", atr_period: "10", mult: "3.25" },
+              },
+              op: "gt",
+              right: { kind: "value", value: "0" },
+            },
+          ],
+        },
+      }),
+      CATALOG,
+      META,
+    );
+
+    const conditions = (built.rule.entry as { conditions: Array<{ left: unknown }> }).conditions;
+    expect(conditions[0].left).toEqual({
+      indicator: "keltner",
+      output: "upper",
+      period: 20,
+      ma_mode: "ema",
+      atr_period: 20,
+      mult: 2.25,
+    });
+    expect(conditions[1].left).toEqual({
+      indicator: "keltner",
+      output: "upper",
+      period: 20,
+      ma_mode: "sma",
+      atr_period: 10,
+      mult: 3.25,
+    });
+  });
+
+  it("字符串参数按字符串提交，不被当成数值 0", () => {
+    const built = buildRule(
+      draft({
+        entry: {
+          logic: "and",
+          rows: [
+            {
+              left: {
+                indicator: "keltner",
+                output: "lower",
+                params: { period: "20", ma_mode: "sma", atr_period: "20", mult: "2" },
+              },
+              op: "lt",
+              right: { kind: "value", value: "0" },
+            },
+          ],
+        },
+      }),
+      CATALOG,
+      META,
+    );
+
+    const left = (built.rule.entry as { conditions: Array<{ left: Record<string, unknown> }> })
+      .conditions[0].left;
+    expect(left["ma_mode"]).toBe("sma");
+    expect(typeof left["mult"]).toBe("number");
+  });
+
+  it("字符串参数不在白名单里时给出字段级错误", () => {
+    const errors = validateDraft(
+      draft({
+        entry: {
+          logic: "and",
+          rows: [
+            {
+              left: {
+                indicator: "keltner",
+                output: "upper",
+                params: { period: "20", ma_mode: "wilder", atr_period: "20", mult: "2" },
+              },
+              op: "gt",
+              right: { kind: "value", value: "0" },
+            },
+          ],
+        },
+      }),
+      CATALOG,
+    );
+
+    expect(errors["entry.0.left.ma_mode"]).toContain("ema");
+  });
+
+  it("保存后读回：两条肯特纳条件的参数逐项保留", () => {
+    const saved = draft({
+      entry: {
+        logic: "and",
+        rows: [
+          {
+            left: {
+              indicator: "keltner",
+              output: "upper",
+              params: { period: "20", ma_mode: "ema", atr_period: "20", mult: "2.25" },
+            },
+            op: "gt",
+            right: { kind: "value", value: "0" },
+          },
+          {
+            left: {
+              indicator: "keltner",
+              output: "upper",
+              params: { period: "14", ma_mode: "sma", atr_period: "7", mult: "3.25" },
+            },
+            op: "gt",
+            right: { kind: "value", value: "0" },
+          },
+        ],
+      },
+    });
+
+    const built = buildRule(saved, CATALOG, META);
+    const hydrated = draftFromRuleJson(built.rule, built.positionSizing, CATALOG);
+
+    expect(hydrated.entry.rows.map((row) => row.left.params)).toEqual([
+      { period: "20", ma_mode: "ema", atr_period: "20", mult: "2.25" },
+      { period: "14", ma_mode: "sma", atr_period: "7", mult: "3.25" },
+    ]);
+  });
+});
+
+describe("大于等于 / 小于等于", () => {
+  it("比较方式下拉里同时有包含相等的两种写法", () => {
+    expect(OPERATOR_OPTIONS.map((option) => [option.value, option.label])).toEqual([
+      ["lt", "小于"],
+      ["lte", "小于等于"],
+      ["gt", "大于"],
+      ["gte", "大于等于"],
+      ["cross_above", "上穿"],
+      ["cross_below", "下穿"],
+    ]);
+  });
+
+  it("ADX >= 30 原样写进规则，读回仍是 gte", () => {
+    const saved = draft({
+      entry: {
+        logic: "and",
+        rows: [
+          {
+            left: { indicator: "adx", output: "adx", params: { period: "14" } },
+            op: "gte",
+            right: { kind: "value", value: "30" },
+          },
+        ],
+      },
+    });
+
+    const built = buildRule(saved, CATALOG, META);
+    const condition = (
+      built.rule.entry as { conditions: Array<{ op: string; right: unknown }> }
+    ).conditions[0];
+    expect(condition.op).toBe("gte");
+    expect(condition.right).toEqual({ value: 30 });
+
+    const hydrated = draftFromRuleJson(built.rule, built.positionSizing, CATALOG);
+    expect(hydrated.entry.rows[0].op).toBe("gte");
   });
 });

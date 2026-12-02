@@ -148,10 +148,12 @@ def macd(bars: Sequence[Bar], params: Mapping[str, ParamValue]) -> Series:
     )
 
 
-def atr(bars: Sequence[Bar], params: Mapping[str, ParamValue]) -> Series:
-    """平均真实波幅：真实波幅首值取当根高低差，之后取 Wilder 平滑。"""
+def _true_ranges(bars: Sequence[Bar]) -> list[Decimal]:
+    """逐根真实波幅：首根没有上一根收盘价，取当根高低差。
 
-    period = int(params["period"])
+    ATR 与 ADX 共用这一份：各写一遍必然算出两个值。
+    """
+
     ranges: list[Decimal] = [bars[0].high - bars[0].low]
     for index in range(1, len(bars)):
         current = bars[index]
@@ -163,13 +165,130 @@ def atr(bars: Sequence[Bar], params: Mapping[str, ParamValue]) -> Series:
                 abs(current.low - previous.close),
             )
         )
+    return ranges
+
+
+def _atr_column(bars: Sequence[Bar], period: int) -> list[Decimal | None]:
+    """ATR 列：真实波幅的 Wilder 平均，前 `period - 1` 个位置为 `None`。
+
+    ATR 指标与肯特纳通道都读这一份结果，通道宽度因此与 ATR 序列逐点相同。
+    """
+
+    ranges = _true_ranges(bars)
     average = sum(ranges[:period]) / Decimal(period)
     column: list[Decimal | None] = [None] * (period - 1)
     column.append(average)
     for value in ranges[period:]:
         average = (average * (period - 1) + value) / Decimal(period)
         column.append(average)
-    return _assemble("atr", params, bars, ("atr",), column)
+    return column
+
+
+def atr(bars: Sequence[Bar], params: Mapping[str, ParamValue]) -> Series:
+    """平均真实波幅：真实波幅首值取当根高低差，之后取 Wilder 平滑。"""
+
+    return _assemble("atr", params, bars, ("atr",), _atr_column(bars, int(params["period"])))
+
+
+def keltner(bars: Sequence[Bar], params: Mapping[str, ParamValue]) -> Series:
+    """肯特纳通道：中轨是 EMA 或 SMA，上下轨是中轨加减 N 倍 ATR。
+
+    一条通道就是一个实例。要 2.25 与 3.25 两条通道，就配两个条件、各自带自己的
+    `mult`，不在这里返回 `upper_2.25` 这种按参数命名的动态输出。
+    """
+
+    period = int(params["period"])
+    mult = Decimal(str(params["mult"]))
+    closes = [bar.close for bar in bars]
+    middle = (
+        _rolling_mean(closes, period)
+        if params["ma_mode"] == "sma"
+        else _exponential_mean(closes, period)
+    )
+    widths = _atr_column(bars, int(params["atr_period"]))
+
+    upper: list[Decimal | None] = []
+    lower: list[Decimal | None] = []
+    for center, width in zip(middle, widths, strict=True):
+        if center is None or width is None:
+            upper.append(None)
+            lower.append(None)
+            continue
+        spread = mult * width
+        upper.append(center + spread)
+        lower.append(center - spread)
+    return _assemble("keltner", params, bars, ("upper", "middle", "lower"), upper, middle, lower)
+
+
+def _directional_moves(bars: Sequence[Bar]) -> tuple[list[Decimal], list[Decimal]]:
+    """逐根 +DM / -DM：首根没有前一根的高低价，两个方向都记 0。"""
+
+    plus: list[Decimal] = [_ZERO]
+    minus: list[Decimal] = [_ZERO]
+    for index in range(1, len(bars)):
+        up = bars[index].high - bars[index - 1].high
+        down = bars[index - 1].low - bars[index].low
+        plus.append(up if up > down and up > _ZERO else _ZERO)
+        minus.append(down if down > up and down > _ZERO else _ZERO)
+    return plus, minus
+
+
+def _directional_index(moved: Decimal, total: Decimal) -> Decimal:
+    """趋向指标：该方向变动占平滑真实波幅的百分比；窗口内零波幅时记 0。"""
+
+    return _ZERO if total == 0 else _HUNDRED * moved / total
+
+
+def adx(bars: Sequence[Bar], params: Mapping[str, ParamValue]) -> Series:
+    """平均趋向指数：Wilder 平滑的 TR 与 ±DM 给出 ±DI，DX 再平滑一次得到 ADX。
+
+    平滑从第二根起算（首根没有前一根的高低点，算不出方向变动），TR 与 ±DM 因此
+    取同一段根数。ADX 需要两个平滑窗口，所以比 ±DI 晚 `period` 根成形。
+    """
+
+    period = int(params["period"])
+    divisor = Decimal(period)
+    ranges = _true_ranges(bars)
+    plus, minus = _directional_moves(bars)
+
+    smoothed_tr = sum(ranges[1 : period + 1])
+    smoothed_plus = sum(plus[1 : period + 1])
+    smoothed_minus = sum(minus[1 : period + 1])
+
+    count = len(bars)
+    plus_column: list[Decimal | None] = [None] * count
+    minus_column: list[Decimal | None] = [None] * count
+    dx: list[Decimal | None] = [None] * count
+
+    for index in range(period, count):
+        if index > period:
+            smoothed_tr = smoothed_tr - smoothed_tr / divisor + ranges[index]
+            smoothed_plus = smoothed_plus - smoothed_plus / divisor + plus[index]
+            smoothed_minus = smoothed_minus - smoothed_minus / divisor + minus[index]
+        current_plus = _directional_index(smoothed_plus, smoothed_tr)
+        current_minus = _directional_index(smoothed_minus, smoothed_tr)
+        total = current_plus + current_minus
+        plus_column[index] = current_plus
+        minus_column[index] = current_minus
+        dx[index] = _ZERO if total == 0 else _HUNDRED * abs(current_plus - current_minus) / total
+
+    start = 2 * period - 1
+    adx_column: list[Decimal | None] = [None] * start
+    average = sum(_known(value) for value in dx[period : 2 * period]) / divisor
+    adx_column.append(average)
+    for index in range(start + 1, count):
+        average = (average * (period - 1) + _known(dx[index])) / divisor
+        adx_column.append(average)
+
+    return _assemble(
+        "adx",
+        params,
+        bars,
+        ("adx", "plus_di", "minus_di"),
+        adx_column,
+        plus_column,
+        minus_column,
+    )
 
 
 def bollinger(bars: Sequence[Bar], params: Mapping[str, ParamValue]) -> Series:
@@ -276,6 +395,18 @@ def _period_warmup(params: Mapping[str, ParamValue]) -> int:
     return int(params["period"])
 
 
+def _keltner_warmup(params: Mapping[str, ParamValue]) -> int:
+    """中轨与通道宽度都成形之后才可能有上下轨，取两者中更长的那个周期。"""
+
+    return max(int(params["period"]), int(params["atr_period"]))
+
+
+def _adx_warmup(params: Mapping[str, ParamValue]) -> int:
+    """±DI 在第一个平滑窗口后成形，ADX 还要再用一个窗口平滑 DX。"""
+
+    return 2 * int(params["period"])
+
+
 def _rsi_warmup(params: Mapping[str, ParamValue]) -> int:
     return int(params["period"]) + 1
 
@@ -364,6 +495,21 @@ register_indicator(
     compute=atr,
 )
 
+
+register_indicator(
+    IndicatorDefinition(
+        name="adx",
+        title="平均趋向指数",
+        summary="Wilder 平滑的趋向指数, 同时给出 +DI 与 -DI。",
+        inputs=("high", "low", "close"),
+        outputs=("adx", "plus_di", "minus_di"),
+        params=(Param("period", "周期", "int", 14, 1, 500),),
+        min_length=28,
+    ),
+    warmup=_adx_warmup,
+    compute=adx,
+)
+
 register_indicator(
     IndicatorDefinition(
         name="bollinger",
@@ -379,6 +525,26 @@ register_indicator(
     ),
     warmup=_period_warmup,
     compute=bollinger,
+)
+
+
+register_indicator(
+    IndicatorDefinition(
+        name="keltner",
+        title="肯特纳通道",
+        summary="移动平均中轨, 上下轨为中轨加减 N 倍 ATR。",
+        inputs=("high", "low", "close"),
+        outputs=("upper", "middle", "lower"),
+        params=(
+            Param("period", "周期", "int", 20, 1, 500),
+            Param("ma_mode", "中轨均线", "string", "ema", options=("ema", "sma")),
+            Param("atr_period", "ATR 周期", "int", 20, 1, 500),
+            Param("mult", "通道倍数", "float", 2.0, 0.1, 10.0),
+        ),
+        min_length=20,
+    ),
+    warmup=_keltner_warmup,
+    compute=keltner,
 )
 
 register_indicator(

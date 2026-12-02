@@ -160,19 +160,47 @@ function ParamInputs({
   if (item === undefined) return null;
   return (
     <>
-      {item.params.map((spec) => (
-        <label key={spec.name} className="flex items-center gap-1">
-          <span className="text-muted-foreground">{spec.title}</span>
-          <input
-            className={ROW_INPUT}
-            inputMode="decimal"
-            aria-invalid={errors[`${prefix}.${spec.name}`] !== undefined}
-            aria-describedby={describedBy}
-            value={params[spec.name] ?? ""}
-            onChange={(event) => onChange({ ...params, [spec.name]: event.target.value })}
-          />
-        </label>
-      ))}
+      {item.params.map((spec) => {
+        const invalid = errors[`${prefix}.${spec.name}`] !== undefined;
+        const value = params[spec.name] ?? "";
+        const update = (next: string) => onChange({ ...params, [spec.name]: next });
+        // 枚举字符串参数（例如 KC 的中轨均线）的可选值是后端给的白名单：
+        // 用下拉限制住，别让用户手打一个后端会拒的名字。
+        if (spec.kind === "string" && (spec.options?.length ?? 0) > 0) {
+          return (
+            <label key={spec.name} className="flex items-center gap-1">
+              <span className="text-muted-foreground">{spec.title}</span>
+              <select
+                aria-label={spec.title}
+                aria-invalid={invalid}
+                aria-describedby={describedBy}
+                className={ROW_CONTROL}
+                value={value}
+                onChange={(event) => update(event.target.value)}
+              >
+                {(spec.options ?? []).map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
+            </label>
+          );
+        }
+        return (
+          <label key={spec.name} className="flex items-center gap-1">
+            <span className="text-muted-foreground">{spec.title}</span>
+            <input
+              className={ROW_INPUT}
+              inputMode="decimal"
+              aria-invalid={invalid}
+              aria-describedby={describedBy}
+              value={value}
+              onChange={(event) => update(event.target.value)}
+            />
+          </label>
+        );
+      })}
     </>
   );
 }

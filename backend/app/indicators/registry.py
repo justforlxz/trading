@@ -48,8 +48,14 @@ def _entry(name: str) -> _Entry:
 
 
 def _checked(spec: Param, value: ParamValue) -> ParamValue:
-    """校验单个参数的类型与范围，返回规范化后的值（浮点参数统一成 float）。"""
+    """校验单个参数的类型与取值范围，返回规范化后的值（浮点参数统一成 float）。"""
 
+    if spec.kind == "string":
+        if not isinstance(value, str):
+            raise ValidationError(f"{spec.name} 必须是字符串")
+        if value not in spec.options:
+            raise ValidationError(f"{spec.name} 只能是 {', '.join(spec.options)}, 实际 {value!r}")
+        return value
     if spec.kind == "int":
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValidationError(f"{spec.name} 必须是整数")
@@ -58,10 +64,11 @@ def _checked(spec: Param, value: ParamValue) -> ParamValue:
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise ValidationError(f"{spec.name} 必须是数值")
         number = float(value)
-    if not spec.minimum <= number <= spec.maximum:
-        raise ValidationError(
-            f"{spec.name} 必须在 {spec.minimum} 到 {spec.maximum} 之间, 实际 {number}"
-        )
+    minimum, maximum = spec.minimum, spec.maximum
+    # 数值参数必须声明区间：这里漏掉就是声明写错了，不该放行一个无界参数。
+    assert minimum is not None and maximum is not None
+    if not minimum <= number <= maximum:
+        raise ValidationError(f"{spec.name} 必须在 {minimum} 到 {maximum} 之间, 实际 {number}")
     return number
 
 

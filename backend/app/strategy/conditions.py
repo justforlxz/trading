@@ -1,8 +1,10 @@
 """回测规则的条件表达式：可选指标清单、条件校验与逐根求值。
 
-可选指标由这里的一份清单定义（用户确认的八个）。参数与输出仍取自 `app.indicators`
-注册表：同一个指标只有一份计算实现，这里不复制算法，也不复制参数的默认值与取值
-范围。清单里写的是「回测条件的左值能用哪几个指标」，不是第二套指标体系。
+可选指标由这里的一份清单定义：想暴露哪个指标、它的哪个输出列能当条件左值，就在
+下面两张表里登记一行。参数与输出仍取自 `app.indicators` 注册表：同一个指标只有一份
+计算实现，这里不复制算法，也不复制参数的默认值与取值范围。清单里写的是「回测条件的
+左值能用哪几个指标」，不是第二套指标体系；注册表新增指标不会自动出现在条件里，
+但新增一行登记不需要改计算代码。
 
 求值是纯函数：入参是已规范化的条件组与已收盘 K 线序列，出参是每根 K 线一个布尔
 值。第 i 根只读第 i 根与第 i-1 根，`cross_above` / `cross_below` 因此不会看到后面
@@ -30,8 +32,8 @@ __all__ = [
     "signal_series",
 ]
 
-#: 条件里的比较方式：下标值与常量之间只有大小关系与穿越两种表达。
-OPERATORS = ("lt", "gt", "cross_above", "cross_below")
+#: 条件里的比较方式：大小关系（含相等）、包含相等的比较，以及穿越两种表达。
+OPERATORS = ("lt", "lte", "gt", "gte", "cross_above", "cross_below")
 
 #: 一组条件之间的关系：全部满足 / 任一满足。
 LOGIC = ("and", "or")
@@ -54,6 +56,8 @@ _TITLES: dict[str, str] = {
     "change_24h": "24H 涨跌幅",
     "macd": "MACD",
     "bollinger": "布林带",
+    "keltner": "肯特纳通道",
+    "adx": "ADX",
 }
 
 _OUTPUT_TITLES: dict[str, tuple[tuple[str, str], ...]] = {
@@ -65,6 +69,8 @@ _OUTPUT_TITLES: dict[str, tuple[tuple[str, str], ...]] = {
     "change_24h": (("change_24h", "涨跌幅"),),
     "macd": (("macd", "DIF"), ("signal", "DEA"), ("hist", "柱")),
     "bollinger": (("upper", "上轨"), ("middle", "中轨"), ("lower", "下轨")),
+    "keltner": (("upper", "上轨"), ("middle", "中轨"), ("lower", "下轨")),
+    "adx": (("adx", "ADX"), ("plus_di", "+DI"), ("minus_di", "-DI")),
 }
 
 
@@ -89,7 +95,7 @@ class ConditionIndicator:
 
 
 def condition_catalog() -> tuple[ConditionIndicator, ...]:
-    """八个可选指标，顺序与用户确认的清单一致。
+    """回测条件可用的全部指标，顺序即上面两张表的登记顺序。
 
     输出列必须与注册表声明逐项相同：少了或多了一列都是清单与实现脱节，属于装配
     错误，直接抛 `InvariantViolation` 而不是悄悄只发布交集。
@@ -199,8 +205,12 @@ def _holds(
         return False
     if operator == "lt":
         return current_left < current_right
+    if operator == "lte":
+        return current_left <= current_right
     if operator == "gt":
         return current_left > current_right
+    if operator == "gte":
+        return current_left >= current_right
     if index == 0:
         return False
     previous_left, previous_right = left[index - 1], right[index - 1]

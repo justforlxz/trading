@@ -15,6 +15,7 @@ from app.api.routes.indicators import indicators_router
 from app.api.routes.instruments import instruments_router
 from app.api.routes.macro import macro_router
 from app.api.routes.market import market_router
+from app.api.routes.notify_rules import notify_rules_router
 from app.api.routes.opportunity import opportunity_router
 from app.api.routes.positions import positions_router
 from app.api.routes.research import research_router
@@ -42,6 +43,7 @@ def include_routers(app: FastAPI) -> None:
     app.include_router(opportunity_router, prefix="/api")
     app.include_router(dashboard_router, prefix="/api")
     app.include_router(alerts_router, prefix="/api")
+    app.include_router(notify_rules_router, prefix="/api")
     app.include_router(research_router, prefix="/api")
     app.include_router(strategy_router, prefix="/api")
     app.include_router(approval_router, prefix="/api")

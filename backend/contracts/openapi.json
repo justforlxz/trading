@@ -10574,6 +10574,438 @@
         "title": "NotificationSubscriptionsUpdate",
         "type": "object"
       },
+      "NotifyRuleStatusResponse": {
+        "description": "规则状态的完整视图：三个界面区块（ATR 表、板块状态、规则行）一次取齐。",
+        "examples": [
+          {
+            "atr_multiple": "1.5",
+            "atr_period": 20,
+            "auto_threshold": true,
+            "instruments": [
+              {
+                "atr": "6.8337",
+                "atr_pct": "1.94",
+                "daily_bars": 273,
+                "daily_last_bar": "2026-11-30",
+                "equivalent_pct": "2.92",
+                "inst_id": "AAPL-USDT-SWAP",
+                "last_close": "351.5",
+                "state": "ok"
+              },
+              {
+                "daily_bars": 0,
+                "inst_id": "MSFT-USDT-SWAP",
+                "state": "no_daily"
+              }
+            ],
+            "periods": [
+              {
+                "inst_id": "AAPL-USDT-SWAP",
+                "next_close_at": "2026-12-01T23:25:00Z",
+                "period": "5m",
+                "state": "waiting_close",
+                "window_end": "2026-12-01T23:20:00Z",
+                "window_start": "2026-12-01T23:15:00Z"
+              }
+            ],
+            "rules": [
+              {
+                "atr_multiple": "1.5",
+                "channels": [
+                  "telegram",
+                  "browser"
+                ],
+                "cooldown_minutes": 10,
+                "direction": "both",
+                "enabled": true,
+                "inst_id": "AAPL-USDT-SWAP",
+                "kind": "change_pct",
+                "metric_pct": "-0.41",
+                "next_close_at": "2026-12-01T23:25:00Z",
+                "overridden_keys": [],
+                "period": "5m",
+                "period_state": "waiting_close",
+                "source": "inherit",
+                "template_id": "t1",
+                "threshold_mode": "atr",
+                "threshold_pct": "2.92",
+                "threshold_state": "ok",
+                "window_end": "2026-12-01T23:20:00Z",
+                "window_start": "2026-12-01T23:15:00Z"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "atr_multiple": {
+            "title": "Atr Multiple",
+            "type": "string"
+          },
+          "atr_period": {
+            "title": "Atr Period",
+            "type": "integer"
+          },
+          "auto_threshold": {
+            "title": "Auto Threshold",
+            "type": "boolean"
+          },
+          "instruments": {
+            "items": {
+              "$ref": "#/components/schemas/RuleInstrumentAtrRow"
+            },
+            "title": "Instruments",
+            "type": "array"
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/PeriodReadinessRow"
+            },
+            "title": "Periods",
+            "type": "array"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/NotifyRuleStatusRow"
+            },
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "auto_threshold",
+          "atr_period",
+          "atr_multiple",
+          "instruments",
+          "periods",
+          "rules"
+        ],
+        "title": "NotifyRuleStatusResponse",
+        "type": "object"
+      },
+      "NotifyRuleStatusRow": {
+        "description": "某标的上一条生效规则：合并后的值 + 来源 + 阈值 + 当前窗口状态。",
+        "properties": {
+          "absolute": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Absolute"
+          },
+          "atr_multiple": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr Multiple"
+          },
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "cooldown_minutes": {
+            "title": "Cooldown Minutes",
+            "type": "integer"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "inst_id": {
+            "title": "Inst Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "metric_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Pct"
+          },
+          "next_close_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Close At"
+          },
+          "overridden_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Overridden Keys",
+            "type": "array"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "period_state": {
+            "title": "Period State",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "template_id": {
+            "title": "Template Id",
+            "type": "string"
+          },
+          "threshold_mode": {
+            "title": "Threshold Mode",
+            "type": "string"
+          },
+          "threshold_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Pct"
+          },
+          "threshold_state": {
+            "title": "Threshold State",
+            "type": "string"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          }
+        },
+        "required": [
+          "inst_id",
+          "template_id",
+          "kind",
+          "period",
+          "direction",
+          "threshold_mode",
+          "channels",
+          "cooldown_minutes",
+          "enabled",
+          "source",
+          "overridden_keys",
+          "threshold_state",
+          "period_state"
+        ],
+        "title": "NotifyRuleStatusRow",
+        "type": "object"
+      },
+      "NotifyRuleTemplate": {
+        "additionalProperties": false,
+        "description": "一条全局规则模板：对全部自选生效，单个标的可用覆盖改其中几个键。",
+        "examples": [
+          {
+            "atr_multiple": "1.5",
+            "channels": [
+              "telegram",
+              "browser"
+            ],
+            "cooldown_minutes": 10,
+            "direction": "both",
+            "enabled": true,
+            "id": "t1",
+            "kind": "change_pct",
+            "period": "5m",
+            "threshold_mode": "atr"
+          }
+        ],
+        "properties": {
+          "absolute": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Absolute"
+          },
+          "atr_multiple": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr Multiple"
+          },
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "cooldown_minutes": {
+            "title": "Cooldown Minutes",
+            "type": "integer"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "threshold_mode": {
+            "title": "Threshold Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "period",
+          "direction",
+          "threshold_mode",
+          "channels",
+          "cooldown_minutes",
+          "enabled"
+        ],
+        "title": "NotifyRuleTemplate",
+        "type": "object"
+      },
+      "NotifyRulesResponse": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "atr_multiple": "1.5",
+            "atr_period": 20,
+            "auto_threshold": true,
+            "overrides": {
+              "ASTS-USDT-SWAP": [
+                {
+                  "absolute": "3.0",
+                  "template_id": "t1",
+                  "threshold_mode": "absolute"
+                }
+              ]
+            },
+            "templates": [
+              {
+                "atr_multiple": "1.5",
+                "channels": [
+                  "telegram",
+                  "browser"
+                ],
+                "cooldown_minutes": 10,
+                "direction": "both",
+                "enabled": true,
+                "id": "t1",
+                "kind": "change_pct",
+                "period": "5m",
+                "threshold_mode": "atr"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "atr_multiple": {
+            "title": "Atr Multiple",
+            "type": "string"
+          },
+          "atr_period": {
+            "title": "Atr Period",
+            "type": "integer"
+          },
+          "auto_threshold": {
+            "title": "Auto Threshold",
+            "type": "boolean"
+          },
+          "overrides": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "title": "Overrides",
+            "type": "object"
+          },
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/NotifyRuleTemplate"
+            },
+            "title": "Templates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "auto_threshold",
+          "atr_period",
+          "atr_multiple",
+          "templates",
+          "overrides"
+        ],
+        "title": "NotifyRulesResponse",
+        "type": "object"
+      },
       "Opportunity": {
         "description": "一条机会记录。\n\n`evidence` 是判定依据的 JSON 文本（相关系数、广度、共振强度等），原样透传，\n不在契约层二次解释；`score` 是筛选用的综合分数。",
         "examples": [
@@ -11278,6 +11710,63 @@
           "default"
         ],
         "title": "ParamSpec",
+        "type": "object"
+      },
+      "PeriodReadinessRow": {
+        "description": "某标的某周期的判定就绪状态。\n\n`waiting_close` = 当前这根窗口还没收盘（正常状态，判定在它收盘后进行）；\n`no_data` = 该周期一根已收盘 K 线都没有，跳过判定；`stale` = 库里连续两根都没有\n新数据（同步断流），此时不判定，也不拿旧窗口当刚刚发生。",
+        "properties": {
+          "inst_id": {
+            "title": "Inst Id",
+            "type": "string"
+          },
+          "next_close_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Close At"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          }
+        },
+        "required": [
+          "inst_id",
+          "period",
+          "state"
+        ],
+        "title": "PeriodReadinessRow",
         "type": "object"
       },
       "Position": {
@@ -12876,6 +13365,85 @@
           "rule_id"
         ],
         "title": "RiskNotifyRuleUpdate",
+        "type": "object"
+      },
+      "RuleInstrumentAtrRow": {
+        "description": "「自动阈值」表的一行：最新收盘、ATR、ATR 占比与等价幅度。\n\n没有已收盘日线的标的（`state=\"no_daily\"`）四个数值全为 `null`：ATR 只能由日线\n算，不用其它周期插值凑，界面按「无日线」标注并要求手动阈值。",
+        "properties": {
+          "atr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr"
+          },
+          "atr_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atr Pct"
+          },
+          "daily_bars": {
+            "title": "Daily Bars",
+            "type": "integer"
+          },
+          "daily_last_bar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Last Bar"
+          },
+          "equivalent_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equivalent Pct"
+          },
+          "inst_id": {
+            "title": "Inst Id",
+            "type": "string"
+          },
+          "last_close": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Close"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "inst_id",
+          "daily_bars",
+          "state"
+        ],
+        "title": "RuleInstrumentAtrRow",
         "type": "object"
       },
       "SecretSettings": {
@@ -18345,6 +18913,90 @@
         "summary": "Get Market Snapshot",
         "tags": [
           "market"
+        ]
+      }
+    },
+    "/api/notify-rules": {
+      "get": {
+        "description": "当前规则文档：自动阈值参数、全局模板与个股覆盖，原样返回。",
+        "operationId": "get_notify_rules_api_notify_rules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifyRulesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Notify Rules",
+        "tags": [
+          "notify-rules"
+        ]
+      },
+      "put": {
+        "description": "整份替换规则文档；非法值返回 400 并指出是哪一项。",
+        "operationId": "put_notify_rules_api_notify_rules_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifyRulesResponse"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifyRulesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Notify Rules",
+        "tags": [
+          "notify-rules"
+        ]
+      }
+    },
+    "/api/notify-rules/status": {
+      "get": {
+        "description": "各标的的 ATR、判定周期就绪状态与每条生效规则的阈值。",
+        "operationId": "get_notify_rule_status_api_notify_rules_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifyRuleStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Notify Rule Status",
+        "tags": [
+          "notify-rules"
         ]
       }
     },

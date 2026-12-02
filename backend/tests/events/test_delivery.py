@@ -296,3 +296,66 @@ def test_an_empty_round_writes_nothing() -> None:
 
     assert sink.digests == []
     assert recorder.rows == []
+
+
+# --------------------------------------------------------- 规则自带的渠道
+
+
+def _rule_alert(channels: list[str]) -> DomainEvent:
+    """一条自选异动规则的提醒：`payload.channels` 记着这条规则走哪些渠道。"""
+
+    event = _alert(alert_id="al_rule", type_="watchlist", severity="warning")
+    alert = dict(event.payload["alert"])
+    alert["payload"] = {"channels": channels, "period": "5m"}
+    return DomainEvent(
+        kind="alert",
+        inst_id=event.inst_id,
+        payload={"rule_id": "watchlist_rule_t1", "alert": alert},
+        occurred_at=event.occurred_at,
+    )
+
+
+def test_a_rule_channel_list_suppresses_the_other_channels() -> None:
+    """规则只走浏览器时，即使通道订阅全收，Telegram 也不投、不记台账。"""
+
+    sink = RecordingSink()
+    recorder = MemoryRecorder()
+    subscriptions = {
+        "telegram": {"types": ["watchlist"], "min_severity": "info"},
+    }
+    registry = _registry(sink, subscriptions=subscriptions, recorder=recorder)
+
+    asyncio.run(registry.deliver_round([_rule_alert(["browser"])]))
+
+    assert sink.digests == []
+    assert recorder.rows == []
+
+
+def test_a_rule_without_a_channel_list_is_not_restricted() -> None:
+    """其它来源的提醒没有这个字段，行为不变。"""
+
+    sink = RecordingSink()
+    recorder = MemoryRecorder()
+    subscriptions = {
+        "telegram": {"types": ["watchlist"], "min_severity": "info"},
+    }
+    registry = _registry(sink, subscriptions=subscriptions, recorder=recorder)
+
+    asyncio.run(registry.deliver_round([_alert(type_="watchlist", severity="warning")]))
+
+    assert len(sink.digests) == 1
+    assert recorder.rows == [("telegram", "al_1")]
+
+
+def test_a_rule_that_lists_the_channel_still_delivers() -> None:
+    sink = RecordingSink()
+    recorder = MemoryRecorder()
+    subscriptions = {
+        "telegram": {"types": ["watchlist"], "min_severity": "info"},
+    }
+    registry = _registry(sink, subscriptions=subscriptions, recorder=recorder)
+
+    asyncio.run(registry.deliver_round([_rule_alert(["telegram", "browser"])]))
+
+    assert len(sink.digests) == 1
+    assert recorder.rows == [("telegram", "al_rule")]

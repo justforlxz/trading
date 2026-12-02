@@ -42,6 +42,7 @@ import {
 import { useQuoteStream } from "../lib/stream-hooks";
 import { cn } from "../lib/utils";
 import { InstrumentAlertsCard } from "./instrument-detail/alerts-card";
+import { InstrumentNotifyRulesCard } from "./instrument-detail/notify-rules-card";
 import { BacktestLaunchForm } from "./strategies/backtest-launch-form";
 
 const BAR_OPTIONS: Array<{ bar: InstrumentAnalysisBar; label: string }> = [
@@ -1206,6 +1207,8 @@ export default function InstrumentDetailPage() {
               )}
             </CardContent>
           </Card>
+
+          <InstrumentNotifyRulesCard instId={instId} />
 
           <InstrumentAlertsCard instId={instId} />
 

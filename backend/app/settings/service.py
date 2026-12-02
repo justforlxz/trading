@@ -43,6 +43,7 @@ __all__ = [
     "DEFAULT_DISPLAY",
     "DEFAULT_EXECUTION",
     "DEFAULT_NOTIFICATIONS",
+    "DEFAULT_NOTIFY_RULES",
     "DEFAULT_RISK",
     "DEFAULT_RISK_DEFAULTS",
     "HOMEPAGE_PINNED_LIMIT",
@@ -143,6 +144,16 @@ DEFAULT_NOTIFICATIONS: dict[str, Any] = {
     "telegram": {"chat_id": ""},
     "webhook": {"url": ""},
 }
+# 自选异动规则（MKACG-1028）：全局模板 → 个股覆盖 → ATR 自动阈值。
+# 本域只负责存与读，形状校验、阈值换算与判定都在 `app.alerts`；默认值是一份空规则表，
+# 因此「一条规则都没配」时扫描什么也不做，不会凭空产生提醒。
+DEFAULT_NOTIFY_RULES: dict[str, Any] = {
+    "auto_threshold": True,
+    "atr_period": 20,
+    "atr_multiple": "1.5",
+    "templates": [],
+    "overrides": {},
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +172,7 @@ class SettingsRecord:
     risk_defaults: Mapping[str, Any]
     data_sources: Mapping[str, Any]
     notifications: Mapping[str, Any]
+    notify_rules: Mapping[str, Any]
     api_configured: bool
     api_key_masked: str | None
     api_key: str | None
@@ -176,6 +188,7 @@ class SettingsRecord:
             "risk_defaults",
             "data_sources",
             "notifications",
+            "notify_rules",
         ):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         if self.updated_at.tzinfo is None:
@@ -431,6 +444,28 @@ def _merge_subscriptions(current: Any, incoming: Any) -> dict[str, Any]:
     return merged
 
 
+def _notify_rules_view(value: Mapping[str, Any]) -> dict[str, Any]:
+    """收紧规则文档的顶层：模板与覆盖原样保留，形状与合法值由 `app.alerts` 校验。
+
+    本域不重复实现规则的业务校验：同一条规则有两个校验点，迟早会出现「这里放了行、
+    那里挡住」的分歧。写入前已由接口调用 `app.alerts` 校验过，读回来只需保证顶层
+    五个键在、类型对得上。
+    """
+
+    auto_threshold = value.get("auto_threshold", True)
+    atr_period = value.get("atr_period", 20)
+    atr_multiple = value.get("atr_multiple", "1.5")
+    templates = value.get("templates", [])
+    overrides = value.get("overrides", {})
+    return {
+        "auto_threshold": auto_threshold if isinstance(auto_threshold, bool) else True,
+        "atr_period": atr_period if isinstance(atr_period, int) else 20,
+        "atr_multiple": atr_multiple if isinstance(atr_multiple, str) else "1.5",
+        "templates": templates if isinstance(templates, list) else [],
+        "overrides": overrides if isinstance(overrides, Mapping) else {},
+    }
+
+
 def _nested_text(group: Any, key: str) -> str:
     """子分组里的一个文本字段；缺失或类型不对时给空字符串。"""
 
@@ -451,6 +486,7 @@ def _default_row(moment: datetime) -> SettingsRow:
         risk_defaults=_dump(DEFAULT_RISK_DEFAULTS),
         data_sources=_dump(DEFAULT_DATA_SOURCES),
         notifications=_dump(DEFAULT_NOTIFICATIONS),
+        notify_rules=_dump(DEFAULT_NOTIFY_RULES),
         okx_api_key=None,
         updated_at=moment,
     )
@@ -468,6 +504,7 @@ def _record(row: SettingsRow) -> SettingsRecord:
         risk_defaults=_merged(DEFAULT_RISK_DEFAULTS, _parse("risk_defaults", row.risk_defaults)),
         data_sources=_data_sources_view(_parse("data_sources", row.data_sources)),
         notifications=_notifications_view(_parse("notifications", row.notifications)),
+        notify_rules=_notify_rules_view(_parse("notify_rules", row.notify_rules)),
         api_configured=bool(api_key),
         api_key_masked=MASKED_API_KEY if api_key else None,
         api_key=api_key,
@@ -503,6 +540,7 @@ def save_settings(
     risk_defaults: Mapping[str, Any] | None = None,
     data_sources: Mapping[str, Any] | None = None,
     notifications: Mapping[str, Any] | None = None,
+    notify_rules: Mapping[str, Any] | None = None,
     subscribed_instruments: Sequence[str] | None = None,
     api_key: str | None = None,
     clock: Clock | None = None,
@@ -538,6 +576,8 @@ def save_settings(
                 item for item in subscribed_instruments if isinstance(item, str) and item.strip()
             ]
             row.data_sources = _dump(current)
+        if notify_rules is not None:
+            row.notify_rules = _dump(_notify_rules_view(notify_rules))
         if notifications is not None:
             current = _notifications_view(_parse("notifications", row.notifications))
             merged = {**current, **notifications}

@@ -31,7 +31,7 @@ from datetime import datetime, timedelta
 from threading import Event, Thread
 from typing import Any
 
-from app.alerts import scan_market_alerts
+from app.alerts import scan_market_alerts, scan_notify_rules
 from app.core import Clock, SystemClock
 from app.equity import (
     EquityConfig,
@@ -190,6 +190,20 @@ class MarketDataScheduler:
         for notification in result.notifications:
             emit_alert(notification)
 
+    def run_notify_rule_scan(self) -> None:
+        """评估自选异动规则；失败只记日志，不拖累调度线程。"""
+
+        try:
+            result = scan_notify_rules(clock=self._clock)
+        except Exception:
+            logger.exception("自选异动规则扫描失败")
+            return
+        if result.created or result.expired:
+            logger.info("自选异动规则扫描完成: created=%d", result.created)
+        # 事务已经提交：提醒在这里进同一条通知管线，与其它扫描类提醒一致。
+        for notification in result.notifications:
+            emit_alert(notification)
+
     def _loop(self) -> None:
         """等一个周期再跑一次；周期每轮重读，改配置后下一轮生效。"""
 
@@ -217,6 +231,9 @@ class MarketDataScheduler:
             logger.exception("OKX K 线刷新 tick 失败")
         if _settled(macro_results, equity_results):
             self.run_market_alert_scan()
+        # 自选异动规则按「最新一根已收盘 K 线」判定，周期最短 5 分钟，因此每个 tick
+        # 都评估：不新增定时器，也不会漏掉任何一根收盘。
+        self.run_notify_rule_scan()
 
 
 def _settled(

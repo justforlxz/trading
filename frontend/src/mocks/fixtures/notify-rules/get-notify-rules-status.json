@@ -1,0 +1,58 @@
+{
+  "atr_multiple": "1.5",
+  "atr_period": 20,
+  "auto_threshold": true,
+  "instruments": [
+    {
+      "atr": "6.8337",
+      "atr_pct": "1.94",
+      "daily_bars": 273,
+      "daily_last_bar": "2026-11-30",
+      "equivalent_pct": "2.92",
+      "inst_id": "AAPL-USDT-SWAP",
+      "last_close": "351.5",
+      "state": "ok"
+    },
+    {
+      "daily_bars": 0,
+      "inst_id": "MSFT-USDT-SWAP",
+      "state": "no_daily"
+    }
+  ],
+  "periods": [
+    {
+      "inst_id": "AAPL-USDT-SWAP",
+      "next_close_at": "2026-12-01T23:25:00Z",
+      "period": "5m",
+      "state": "waiting_close",
+      "window_end": "2026-12-01T23:20:00Z",
+      "window_start": "2026-12-01T23:15:00Z"
+    }
+  ],
+  "rules": [
+    {
+      "atr_multiple": "1.5",
+      "channels": [
+        "telegram",
+        "browser"
+      ],
+      "cooldown_minutes": 10,
+      "direction": "both",
+      "enabled": true,
+      "inst_id": "AAPL-USDT-SWAP",
+      "kind": "change_pct",
+      "metric_pct": "-0.41",
+      "next_close_at": "2026-12-01T23:25:00Z",
+      "overridden_keys": [],
+      "period": "5m",
+      "period_state": "waiting_close",
+      "source": "inherit",
+      "template_id": "t1",
+      "threshold_mode": "atr",
+      "threshold_pct": "2.92",
+      "threshold_state": "ok",
+      "window_end": "2026-12-01T23:20:00Z",
+      "window_start": "2026-12-01T23:15:00Z"
+    }
+  ]
+}

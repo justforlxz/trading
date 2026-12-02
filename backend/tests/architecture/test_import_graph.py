@@ -73,7 +73,9 @@ ALLOWED_DEPS: dict[str, frozenset[str]] = {
     # 活动只追加事件行，不反过来依赖写活动的业务模块。
     "activity": frozenset({"db"}),
     # 提醒扫描读取自选、持仓、指标与风险结果，只写提醒与活动表。大盘异动要看 10Y 与
-    # 2Y→10Y 利差的日结值，因此还要读宏观域的只读读数（只读，不触发抓取）。
+    # 2Y→10Y 利差的日结值，因此还要读宏观域的只读读数（只读，不触发抓取）。自选异动
+    # 规则（MKACG-1028）存在设置文档里，扫描读那份规则表；写入仍由接口层调本域的校验
+    # 函数再交给 `settings`，方向是 alerts → settings，不反向。
     "alerts": frozenset(
         {
             "shared",
@@ -85,6 +87,7 @@ ALLOWED_DEPS: dict[str, frozenset[str]] = {
             "indicators",
             "positions",
             "risk",
+            "settings",
             "strategy",
             "watchlist",
         }

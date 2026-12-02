@@ -1,0 +1,30 @@
+{
+  "atr_multiple": "1.5",
+  "atr_period": 20,
+  "auto_threshold": true,
+  "overrides": {
+    "ASTS-USDT-SWAP": [
+      {
+        "absolute": "3.0",
+        "template_id": "t1",
+        "threshold_mode": "absolute"
+      }
+    ]
+  },
+  "templates": [
+    {
+      "atr_multiple": "1.5",
+      "channels": [
+        "telegram",
+        "browser"
+      ],
+      "cooldown_minutes": 10,
+      "direction": "both",
+      "enabled": true,
+      "id": "t1",
+      "kind": "change_pct",
+      "period": "5m",
+      "threshold_mode": "atr"
+    }
+  ]
+}

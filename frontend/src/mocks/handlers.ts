@@ -49,6 +49,9 @@ import getManualPositionsPositionIdTrades from "./fixtures/positions/get-manual-
 import postManualPositionsPositionIdTrades from "./fixtures/positions/post-manual-positions-position_id-trades.json";
 import getMarketBreadth from "./fixtures/market/get-market-breadth.json";
 import getMarketOverview from "./fixtures/market/get-market-overview.json";
+import getNotifyRules from "./fixtures/notify-rules/get-notify-rules.json";
+import putNotifyRules from "./fixtures/notify-rules/put-notify-rules.json";
+import getNotifyRulesStatus from "./fixtures/notify-rules/get-notify-rules-status.json";
 import getOpportunities from "./fixtures/opportunity/get-opportunities.json";
 import getOpportunitiesOpportunityId from "./fixtures/opportunity/get-opportunities-opportunity_id.json";
 import patchOpportunitiesOpportunityId from "./fixtures/opportunity/patch-opportunities-opportunity_id.json";
@@ -136,6 +139,9 @@ export const handlers = [
   http.post("*/api/manual-positions/:position_id/trades", () => HttpResponse.json(postManualPositionsPositionIdTrades, { status: 201 })),
   http.get("*/api/market/breadth", () => HttpResponse.json(getMarketBreadth)),
   http.get("*/api/market/overview", () => HttpResponse.json(getMarketOverview)),
+  http.get("*/api/notify-rules", () => HttpResponse.json(getNotifyRules)),
+  http.put("*/api/notify-rules", () => HttpResponse.json(putNotifyRules)),
+  http.get("*/api/notify-rules/status", () => HttpResponse.json(getNotifyRulesStatus)),
   http.get("*/api/opportunities", () => HttpResponse.json(getOpportunities)),
   http.get("*/api/opportunities/:opportunity_id", () => HttpResponse.json(getOpportunitiesOpportunityId)),
   http.patch("*/api/opportunities/:opportunity_id", () => HttpResponse.json(patchOpportunitiesOpportunityId)),

@@ -173,7 +173,8 @@ class SinkRegistry:
             items = tuple(
                 item
                 for item in digest.items
-                if subscription is None or subscription.allows(item.alert)
+                if (subscription is None or subscription.allows(item.alert))
+                and _rule_channel_allows(item.alert, sink.name)
             )
             if not items:
                 # 被订阅挡下的不写台账（台账只记真实投递），但要留一行日志：
@@ -238,6 +239,23 @@ def build_sinks(
         subscriptions=subscriptions,
     )
     return registry
+
+
+def _rule_channel_allows(alert: Mapping[str, Any], channel: str) -> bool:
+    """规则自带的渠道清单（`payload.channels`）：没写就不限制。
+
+    自选异动规则的每一条都记着自己的渠道；类型订阅管「这类提醒要不要」，规则渠道管
+    「这一条走不走这个通道」，两者都与关系（AND）。其它来源的提醒没有这个字段，
+    行为完全不变。
+    """
+
+    payload = alert.get("payload")
+    if not isinstance(payload, Mapping):
+        return True
+    channels = payload.get("channels")
+    if not isinstance(channels, (list, tuple)) or not channels:
+        return True
+    return channel in channels
 
 
 async def _deliver_one(sink: Sink, digest: DeliveryDigest) -> DeliveryResult:

@@ -42,9 +42,10 @@ export type ChannelSubscriptionDraft = {
   minSeverity: string;
 };
 
-/** 通知分组在草稿里的扁平形状：开关、按通道的订阅、接收方各自一块。 */
+/** 通知分组在草稿里的扁平形状：开关、站点地址、按通道的订阅、接收方各自一块。 */
 export type NotificationDraft = {
   channels: string[];
+  baseUrl: string;
   subscriptions: Record<string, ChannelSubscriptionDraft>;
   telegramChatId: string;
   webhookUrl: string;
@@ -148,7 +149,9 @@ export function toSettingsDraft(settings: SettingsResponse): SettingsDraft {
 }
 
 /** 接口的通知分组 → 扁平草稿；缺项按「未配置」处理。 */
-export function toNotificationDraft(notifications: NotificationSettings): NotificationDraft {
+export function toNotificationDraft(
+  notifications: Partial<NotificationSettings>,
+): NotificationDraft {
   const subscriptions: Record<string, ChannelSubscriptionDraft> = {};
   for (const channel of NOTIFICATION_CHANNELS) {
     const entry = notifications.subscriptions?.[channel];
@@ -159,6 +162,7 @@ export function toNotificationDraft(notifications: NotificationSettings): Notifi
   }
   return {
     channels: [...(notifications.channels ?? [])],
+    baseUrl: notifications.base_url ?? "",
     subscriptions,
     telegramChatId: notifications.telegram?.chat_id ?? "",
     webhookUrl: notifications.webhook?.url ?? "",
@@ -204,7 +208,7 @@ export function withChannel(
   return enabled ? [...rest, channel] : rest;
 }
 
-/** 草稿 → 通知分组的 PATCH 载荷：四个子项一次给全，接收方为空表示清空。 */
+/** 草稿 → 通知分组的 PATCH 载荷：五个子项一次给全，接收方为空表示清空。 */
 export function notificationsPatch(draft: NotificationDraft): NotificationSettingsUpdate {
   const subscriptions: NonNullable<NotificationSettingsUpdate["subscriptions"]> = {};
   for (const channel of NOTIFICATION_CHANNELS) {
@@ -216,6 +220,8 @@ export function notificationsPatch(draft: NotificationDraft): NotificationSettin
   }
   return {
     channels: [...draft.channels],
+    // 尾部斜杠由后端去掉再存；这里只去首尾空白，用户输入的原样交给它。
+    base_url: draft.baseUrl.trim(),
     subscriptions,
     telegram: { chat_id: draft.telegramChatId.trim() },
     webhook: { url: draft.webhookUrl.trim() },

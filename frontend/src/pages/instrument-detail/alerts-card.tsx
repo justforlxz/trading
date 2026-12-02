@@ -14,6 +14,7 @@ import {
   type AlertItem,
   type AlertStatusUpdate,
 } from "../../lib/api";
+import { consumeHighlightAlert } from "../../lib/notifications";
 
 function messageOf(reason: unknown): string {
   return reason instanceof Error ? reason.message : "提醒加载失败";
@@ -29,6 +30,12 @@ export function InstrumentAlertsCard({ instId }: { instId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
+  // 从浏览器通知点进来时要高亮的那条；键在挂载时消费一次就删。
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHighlightId(consumeHighlightAlert());
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -94,6 +101,7 @@ export function InstrumentAlertsCard({ instId }: { instId: string }) {
               void resolve(alertId, status);
             }}
             resolvingId={resolvingId}
+            highlightId={highlightId}
             emptyText="当前标的没有待处理提醒。"
           />
         )}

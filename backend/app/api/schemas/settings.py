@@ -344,11 +344,13 @@ def _default_subscriptions() -> NotificationSubscriptions:
 
 
 class NotificationSettings(BaseModel):
-    """通知通道开关、两个可编辑的接收方，以及按通道的类型订阅。"""
+    """通知通道开关、站点地址、两个可编辑的接收方，以及按通道的类型订阅。"""
 
     model_config = ConfigDict(extra="forbid")
 
     channels: list[str] = Field(default_factory=lambda: ["browser"])
+    #: 通知里链接的站点地址；空串表示通知不带链接。尾部斜杠在写入时统一去掉。
+    base_url: str = ""
     subscriptions: NotificationSubscriptions = Field(default_factory=_default_subscriptions)
     telegram: TelegramSettings = Field(default_factory=TelegramSettings)
     webhook: WebhookSettings = Field(default_factory=WebhookSettings)
@@ -379,11 +381,16 @@ class WebhookSettingsUpdate(BaseModel):
 
 
 class NotificationSettingsUpdate(BaseModel):
-    """按子项改通知设置：不提交的子项保持原值，空通道清单表示一个通道都不开。"""
+    """按子项改通知设置：不提交的子项保持原值，空通道清单表示一个通道都不开。
+
+    `base_url` 的协议校验放在路由层：非 `http://` / `https://` 开头要返回 400（与
+    「置顶标的必须在自选里」同一套错误形状），而不是契约层的 422。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     channels: list[str] | None = None
+    base_url: str | None = Field(default=None, max_length=2048)
     subscriptions: NotificationSubscriptionsUpdate | None = None
     telegram: TelegramSettingsUpdate | None = None
     webhook: WebhookSettingsUpdate | None = None
@@ -392,6 +399,7 @@ class NotificationSettingsUpdate(BaseModel):
     def _at_least_one(self) -> NotificationSettingsUpdate:
         if (
             self.channels is None
+            and self.base_url is None
             and self.subscriptions is None
             and self.telegram is None
             and self.webhook is None
@@ -529,6 +537,8 @@ class SettingsResponse(BaseModel):
                     },
                     "notifications": {
                         "channels": ["browser"],
+                        # 空串是默认值：新装实例还没有站点地址，通知不带链接。
+                        "base_url": "",
                         "subscriptions": {
                             "browser": {
                                 "types": list(ALERT_TYPES),

@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 import { Button } from "./button";
 import { formatBeijingTime } from "../../lib/display";
 import {
@@ -15,17 +17,30 @@ export type AlertListProps = {
   onResolve?: (alertId: string, status: AlertStatusUpdate) => void;
   resolvingId?: string | null;
   emptyText?: string;
+  /** 从通知跳转过来时要高亮的那条提醒；`null` 表示没有。 */
+  highlightId?: string | null;
 };
 
 /**
  * 提醒列表：内容全部来自接口，确认与忽略直接调用 PATCH，不修改标题或级别。
+ *
+ * `highlightId` 命中时给该行加一圈可见的 `ring` 并滚到视口中间：它是「你点的那条
+ * 通知」的视觉落点，不是键盘焦点，因此用 `ring-2` 而不是 `focus-visible:ring-2`。
  */
 export function AlertList({
   items,
   onResolve,
   resolvingId = null,
   emptyText = "没有待处理提醒。",
+  highlightId = null,
 }: AlertListProps) {
+  const highlightRef = useRef<HTMLLIElement | null>(null);
+
+  useEffect(() => {
+    if (highlightId === null) return;
+    highlightRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [highlightId, items]);
+
   if (items.length === 0) {
     return <p className="text-sm text-muted-foreground">{emptyText}</p>;
   }
@@ -34,8 +49,15 @@ export function AlertList({
     <ul className="space-y-2">
       {ordered.map((item) => {
         const busy = resolvingId === item.id;
+        const highlighted = highlightId !== null && item.id === highlightId;
         return (
-          <li key={item.id} className="rounded-md border px-3 py-2" data-alert-id={item.id}>
+          <li
+            key={item.id}
+            ref={highlighted ? highlightRef : undefined}
+            className={cn("rounded-md border px-3 py-2", highlighted && "ring-2 ring-ring")}
+            data-alert-id={item.id}
+            data-highlighted={highlighted ? "true" : undefined}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span

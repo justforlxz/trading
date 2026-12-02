@@ -25,6 +25,8 @@ class ChannelConfig:
     telegram_api_base: str = ""
     webhook_url: str = ""
     webhook_signing_secret: str = ""
+    #: 通知里链接的站点地址（`notifications.base_url`）；空串表示通知不带链接。
+    base_url: str = ""
 
 
 def config_from_notifications(
@@ -42,6 +44,7 @@ def config_from_notifications(
         telegram_api_base=telegram_api_base.strip(),
         webhook_url=_text(notifications.get("webhook"), "url"),
         webhook_signing_secret=webhook_signing_secret.strip(),
+        base_url=_text(notifications, "base_url"),
     )
 
 

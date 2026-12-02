@@ -8,6 +8,9 @@
  *
  * 去重按 `alert_id` 记在内存与 `sessionStorage`：断线重连会重新收到同一批快照式的
  * 告警，用户不应该被同一个告警弹第二次。
+ *
+ * 点击跳转前把该提醒的 id 写进 `sessionStorage[HIGHLIGHT_ALERT_KEY]`，目标页读一次
+ * 就删：跳转是一次整页导航，页面之间的状态只有 `sessionStorage` 能带过去。
  */
 
 import type { AlertCreatedData } from "./stream";
@@ -15,6 +18,8 @@ import type { AlertCreatedData } from "./stream";
 export type NotificationPermissionState = "granted" | "denied" | "default" | "unsupported";
 
 export const NOTIFIED_ALERTS_KEY = "trading.notified-alerts";
+/** 点击通知后要高亮的提醒 id；目标页读一次就删。 */
+export const HIGHLIGHT_ALERT_KEY = "highlight-alert";
 const NOTIFIED_LIMIT = 200;
 
 /** 浏览器不支持 Notification 时返回 `unsupported`，不把它当成「未授权」。 */
@@ -36,11 +41,50 @@ export function notificationPermissionLabel(state: NotificationPermissionState):
   }
 }
 
-/** 点击通知跳转到该标的详情页；没有标的的提醒只聚焦窗口，不跳转。 */
-export function alertNavigationPath(alert: { instrument_id: string | null }): string | null {
-  const instId = alert.instrument_id;
-  if (instId === null || instId.trim() === "") return null;
-  return `/watchlist/${encodeURIComponent(instId.trim())}`;
+/**
+ * 点击通知后要去的页面：有标的进详情页，没有标的（大盘 / 利率类）回首页。
+ *
+ * 返回的是站内路径而不是完整地址：浏览器通知由页面自己弹出，跳转也就发生在同一个
+ * 站点里，不需要（也不该）知道站点对外的地址。
+ */
+export function alertNavigationPath(alert: { instrument_id: string | null }): string {
+  const instId = alert.instrument_id?.trim() ?? "";
+  return instId === "" ? "/" : `/watchlist/${encodeURIComponent(instId)}`;
+}
+
+type HighlightStorage = Pick<Storage, "setItem">;
+
+/** 跳转前记下要高亮的提醒 id；`sessionStorage` 不可用时静默跳过，不影响跳转。 */
+export function rememberAlertForHighlight(
+  alertId: string,
+  storage: HighlightStorage | null = safeSessionStorage(),
+): void {
+  if (storage === null) return;
+  try {
+    storage.setItem(HIGHLIGHT_ALERT_KEY, alertId);
+  } catch {
+    // 存储被禁用或写满：只是少了高亮，跳转本身照常进行。
+  }
+}
+
+type HighlightReadStorage = Pick<Storage, "getItem" | "removeItem">;
+
+/**
+ * 读取并删除要高亮的提醒 id：键只消费一次，刷新后不再高亮。
+ *
+ * 读与删在同一次调用里完成，页面不需要记住「这条已经高亮过了」。
+ */
+export function consumeHighlightAlert(
+  storage: HighlightReadStorage | null = safeSessionStorage(),
+): string | null {
+  if (storage === null) return null;
+  try {
+    const alertId = storage.getItem(HIGHLIGHT_ALERT_KEY);
+    storage.removeItem(HIGHLIGHT_ALERT_KEY);
+    return alertId === null || alertId.trim() === "" ? null : alertId;
+  } catch {
+    return null;
+  }
 }
 
 export function alertNotificationTitle(alert: AlertCreatedData): string {
@@ -100,7 +144,7 @@ export class NotifiedAlerts {
   }
 }
 
-function safeSessionStorage(): StorageLike | null {
+function safeSessionStorage(): Storage | null {
   try {
     return window.sessionStorage;
   } catch {
@@ -138,6 +182,8 @@ export function notifyAlert(alert: AlertCreatedData, deps: NotificationDeps): bo
     return false;
   }
   notification.onclick = () => {
+    // 先记下要高亮的提醒，再跳转：跳转是整页导航，之后就没有机会写了。
+    rememberAlertForHighlight(alert.id);
     deps.onActivate(alert);
     try {
       window.focus();

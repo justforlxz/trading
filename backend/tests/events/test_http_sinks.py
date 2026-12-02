@@ -21,11 +21,12 @@ from typing import Any
 import httpx
 import pytest
 
-from app.events import DeliveryDigest, DomainEvent, digest_of
+from app.events import DeliveryDigest, DigestItem, DomainEvent, digest_of
 from app.events.sinks.base import DeliveryResult
 from app.events.sinks.config import ChannelConfig
 from app.events.sinks.http import RETRY_DELAYS
 from app.events.sinks.registry import CHANNEL_BUILDERS, SinkDeps, SinkRegistry
+from app.events.sinks.render import render_message
 from app.events.sinks.telegram import TelegramSink
 from app.events.sinks.webhook import SIGNATURE_HEADER, WebhookSink
 
@@ -34,6 +35,8 @@ CHAT_ID = "-1001234567890"
 SECRET = "signing-secret-not-a-real-credential"
 URL = "https://example.invalid/hooks/trading"
 TELEGRAM_API = "https://api.telegram.org"
+#: 通知里的站点地址（`notifications.base_url`）；`.invalid` 是保留域名，不会真的解析。
+BASE_URL = "https://trading.example.invalid"
 MOMENT = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
 
 ALERT: dict[str, Any] = {
@@ -183,6 +186,84 @@ def test_telegram_sends_the_documented_request() -> None:
         ),
         "disable_web_page_preview": True,
     }
+
+
+def test_telegram_single_alert_carries_one_instrument_button() -> None:
+    """AC2（MockTransport，未做真实投递）：单条提醒给一个指到该标的的按钮。
+
+    只断言发出去的那串 JSON：`reply_markup` 的原文与目标 URL 都在里面，等价于
+    「按钮点开是哪个页面」。正文与不带链接时逐字相同——按钮不改四行模板。
+    """
+
+    handler, requests = _responding(200, payload={"ok": True})
+    sink = TelegramSink(_source(base_url=BASE_URL), transport=httpx.MockTransport(handler))
+
+    result = asyncio.run(sink.deliver(_digest()))
+
+    assert result == DeliveryResult("telegram", "delivered")
+    body = json.loads(requests[0].content)
+    assert body["reply_markup"] == {
+        "inline_keyboard": [
+            [{"text": "打开 XAAPL-USDT ›", "url": f"{BASE_URL}/watchlist/XAAPL-USDT"}]
+        ]
+    }
+    assert body["text"] == render_message(_digest())
+
+
+def test_telegram_summary_puts_the_overview_button_first_and_caps_items() -> None:
+    """合并摘要：最上面是「打开自选」，再给前两条各一个按钮，第三条不再给。"""
+
+    digest = DeliveryDigest(
+        items=(
+            DigestItem(alert={**ALERT, "instrument_id": "XAAPL-USDT"}),
+            DigestItem(alert={**ALERT, "instrument_id": "BTC-USDT"}),
+            DigestItem(alert={**ALERT, "instrument_id": "ETH-USDT"}),
+        ),
+        occurred_at=MOMENT,
+    )
+    handler, requests = _responding(200, payload={"ok": True})
+    sink = TelegramSink(_source(base_url=BASE_URL), transport=httpx.MockTransport(handler))
+
+    asyncio.run(sink.deliver(digest))
+
+    body = json.loads(requests[0].content)
+    assert body["reply_markup"] == {
+        "inline_keyboard": [
+            [{"text": "打开自选 ›", "url": f"{BASE_URL}/watchlist"}],
+            [{"text": "打开 XAAPL-USDT ›", "url": f"{BASE_URL}/watchlist/XAAPL-USDT"}],
+            [{"text": "打开 BTC-USDT ›", "url": f"{BASE_URL}/watchlist/BTC-USDT"}],
+        ]
+    }
+    # 正文不截断：第三条仍在明细里，只是没有按钮。
+    assert "ETH-USDT" in body["text"]
+
+
+def test_telegram_without_base_url_sends_no_buttons() -> None:
+    """AC3：`base_url` 留空时消息照常投递，只是不传 `reply_markup`。"""
+
+    handler, requests = _responding(200, payload={"ok": True})
+    sink = TelegramSink(_source(base_url=""), transport=httpx.MockTransport(handler))
+
+    result = asyncio.run(sink.deliver(_digest()))
+
+    assert result == DeliveryResult("telegram", "delivered")
+    assert "reply_markup" not in json.loads(requests[0].content)
+
+
+def test_telegram_alert_without_instrument_gets_no_button() -> None:
+    """大盘 / 利率类提醒没有标的：不给按钮，也不报错。"""
+
+    handler, requests = _responding(200, payload={"ok": True})
+    sink = TelegramSink(_source(base_url=BASE_URL), transport=httpx.MockTransport(handler))
+    digest = DeliveryDigest(
+        items=(DigestItem(alert={**ALERT, "instrument_id": None}),),
+        occurred_at=MOMENT,
+    )
+
+    result = asyncio.run(sink.deliver(digest))
+
+    assert result == DeliveryResult("telegram", "delivered")
+    assert "reply_markup" not in json.loads(requests[0].content)
 
 
 def test_telegram_401_is_permanent_and_never_leaks_the_token() -> None:

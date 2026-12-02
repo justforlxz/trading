@@ -122,7 +122,10 @@ ParamValue = int | float | str | bool
 
 
 class ParamSpec(BaseModel):
-    """指标或策略的可配置参数定义。"""
+    """指标或策略的可配置参数定义。
+
+    数值参数给 `minimum` / `maximum`，枚举字符串参数给 `options`；两类互斥。
+    """
 
     name: str
     title: str
@@ -130,6 +133,7 @@ class ParamSpec(BaseModel):
     default: ParamValue
     minimum: float | None = None
     maximum: float | None = None
+    options: list[str] | None = None
 
 
 class InstrumentRef(BaseModel):

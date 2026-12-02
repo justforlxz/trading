@@ -133,6 +133,8 @@ def _condition_indicator(row: ConditionIndicatorDomain) -> ConditionIndicator:
 
 
 def _param_spec(param: Param) -> ParamSpec:
+    """域参数 → 契约参数：数值参数只带区间，枚举字符串参数只带可选值表。"""
+
     return ParamSpec(
         name=param.name,
         title=param.title,
@@ -140,6 +142,7 @@ def _param_spec(param: Param) -> ParamSpec:
         default=param.default,
         minimum=param.minimum,
         maximum=param.maximum,
+        options=list(param.options) or None,
     )
 
 

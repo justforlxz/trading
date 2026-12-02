@@ -18,11 +18,13 @@ from app.indicators import (
 
 #: 全部内置指标，按注册表列出的顺序（字典序）。
 _NAMES = [
+    "adx",
     "atr",
     "bollinger",
     "change_24h",
     "close",
     "ema",
+    "keltner",
     "macd",
     "rsi",
     "sma",
@@ -50,7 +52,12 @@ def test_each_definition_declares_contract() -> None:
         assert spec.min_length >= 1
         for param in spec.params:
             assert isinstance(param, Param)
-            assert param.kind in {"int", "float"}
+            assert param.kind in {"int", "float", "string"}
+            if param.kind == "string":
+                assert param.options
+                assert param.default in param.options
+                continue
+            assert param.minimum is not None and param.maximum is not None
             assert param.minimum <= param.default <= param.maximum
 
 
@@ -119,6 +126,48 @@ def test_out_of_range_param_is_rejected(name: str, params: dict[str, ParamValue]
 def test_param_type_is_enforced(name: str, params: dict[str, ParamValue]) -> None:
     with pytest.raises(ValidationError, match="必须是"):
         compute(name, [], params)
+
+
+@pytest.mark.parametrize(
+    ("name", "params"),
+    [
+        ("keltner", {"mult": 0.05}),
+        ("keltner", {"mult": 11.0}),
+        ("keltner", {"period": 0}),
+        ("keltner", {"atr_period": 0}),
+    ],
+)
+def test_keltner_range_is_enforced(name: str, params: dict[str, ParamValue]) -> None:
+    """`mult` 必须是正数，两个周期必须是正整数：越界一律按参数不合法处理。"""
+
+    with pytest.raises(ValidationError, match="必须在"):
+        compute(name, [], params)
+
+
+def test_keltner_ma_mode_whitelist_is_enforced() -> None:
+    """`ma_mode` 只认 ema 与 sma，写成别的名字要报出可选值。"""
+
+    with pytest.raises(ValidationError, match="ema, sma"):
+        compute("keltner", [], {"ma_mode": "wilder"})
+    with pytest.raises(ValidationError, match="必须是字符串"):
+        compute("keltner", [], {"ma_mode": 1})
+
+
+def test_keltner_and_adx_defaults_are_the_declared_ones() -> None:
+    """AC1 要求的参数默认值：KC 20 / ema / 20 / 2.0，ADX 14。"""
+
+    keltner = definition("keltner")
+    adx = definition("adx")
+
+    assert [(param.name, param.default) for param in keltner.params] == [
+        ("period", 20),
+        ("ma_mode", "ema"),
+        ("atr_period", 20),
+        ("mult", 2.0),
+    ]
+    assert keltner.outputs == ("upper", "middle", "lower")
+    assert [(param.name, param.default) for param in adx.params] == [("period", 14)]
+    assert adx.outputs == ("adx", "plus_di", "minus_di")
 
 
 def test_macd_rejects_fast_not_below_slow(make_bars) -> None:

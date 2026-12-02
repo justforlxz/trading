@@ -15,7 +15,7 @@ import type {
 } from "./api";
 
 /** 条件里的比较方式，与后端 `OPERATORS` 一一对应。 */
-export type ConditionOperator = "lt" | "gt" | "cross_above" | "cross_below";
+export type ConditionOperator = "lt" | "lte" | "gt" | "gte" | "cross_above" | "cross_below";
 
 /** 一组条件之间的关系：全部满足 / 任一满足。 */
 export type GroupLogic = "and" | "or";
@@ -62,7 +62,9 @@ export type BuiltRule = {
 
 export const OPERATOR_OPTIONS: ReadonlyArray<{ value: ConditionOperator; label: string }> = [
   { value: "lt", label: "小于" },
+  { value: "lte", label: "小于等于" },
   { value: "gt", label: "大于" },
+  { value: "gte", label: "大于等于" },
   { value: "cross_above", label: "上穿" },
   { value: "cross_below", label: "下穿" },
 ];
@@ -183,8 +185,11 @@ export function defaultDraft(catalog: ConditionCatalogResponse): StrategyRuleDra
   };
 }
 
-function paramNumber(spec: IndicatorParamSpec, text: string): number {
-  const value = Number(text.trim());
+/** 参数输入框文本 → 提交值：枚举字符串原样保留，数值按 kind 转成整数或浮点数。 */
+function paramValue(spec: IndicatorParamSpec, text: string): number | string {
+  const trimmed = text.trim();
+  if (spec.kind === "string") return trimmed;
+  const value = Number(trimmed);
   return spec.kind === "int" ? Math.trunc(value) : value;
 }
 
@@ -199,7 +204,7 @@ function operandJson(
   const params = Object.fromEntries(
     item.params.map((spec) => [
       spec.name,
-      paramNumber(spec, ref.params[spec.name] ?? String(spec.default)),
+      paramValue(spec, ref.params[spec.name] ?? String(spec.default)),
     ]),
   );
   return { indicator: item.indicator, output: ref.output, ...params };
@@ -281,6 +286,13 @@ function paramErrors(
     const key = `${keyPrefix}.${spec.name}`;
     if (text === "") {
       errors[key] = `${spec.title}不能为空`;
+      continue;
+    }
+    if (spec.kind === "string") {
+      const options = spec.options ?? [];
+      if (options.length > 0 && !options.includes(text)) {
+        errors[key] = `${spec.title}只能是 ${options.join(" / ")}`;
+      }
       continue;
     }
     const value = Number(text);

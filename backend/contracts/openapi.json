@@ -11211,7 +11211,7 @@
         "type": "object"
       },
       "ParamSpec": {
-        "description": "指标或策略的可配置参数定义。",
+        "description": "指标或策略的可配置参数定义。\n\n数值参数给 `minimum` / `maximum`，枚举字符串参数给 `options`；两类互斥。",
         "properties": {
           "default": {
             "anyOf": [
@@ -11265,6 +11265,20 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
           },
           "title": {
             "title": "Title",

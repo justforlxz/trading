@@ -11,22 +11,28 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-# 指标参数只允许整数与浮点数：字符串参数会让「范围校验」失去意义。
-ParamValue = int | float
+# 指标参数允许整数、浮点数与枚举字符串。枚举字符串必须附 `options`，校验才有依据：
+# 没有可选值表的字符串参数等于不校验，比不收字符串更糟。
+ParamValue = int | float | str
 
-ParamKind = Literal["int", "float"]
+ParamKind = Literal["int", "float", "string"]
 
 
 @dataclass(frozen=True, slots=True)
 class Param:
-    """一个可调参数的声明：名字、类型、默认值与闭区间范围。"""
+    """一个可调参数的声明：名字、类型、默认值与取值范围。
+
+    数值参数用闭区间 `minimum` / `maximum`；枚举字符串参数用 `options`（白名单），
+    两者的上下限留空。两类不会同时出现。
+    """
 
     name: str
     title: str
     kind: ParamKind
     default: ParamValue
-    minimum: float
-    maximum: float
+    minimum: float | None = None
+    maximum: float | None = None
+    options: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

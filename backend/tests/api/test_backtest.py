@@ -15,6 +15,8 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from itertools import zip_longest
+from math import sin
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,9 +36,33 @@ from tests.factories.strategies import make_strategy
 DAY = timedelta(days=1)
 AS_OF = datetime(2026, 11, 10, 23, 0, tzinfo=UTC)
 INSTRUMENTS = ("BTC-USDT", "ETH-USDT")
+#: 六根日线放不下均线窗口：用一条固定价位的穿越规则，让进场与出场都落在窗口内，
+#: 回测因此能读到已完成的交易（进场在 101 上方，出场跌回 101 下方）。
+RULE: dict[str, object] = {
+    "entry": {
+        "logic": "and",
+        "conditions": [
+            {
+                "left": {"indicator": "close", "output": "close"},
+                "op": "cross_above",
+                "right": {"value": 101},
+            }
+        ],
+    },
+    "exit": {
+        "logic": "or",
+        "conditions": [
+            {
+                "left": {"indicator": "close", "output": "close"},
+                "op": "cross_below",
+                "right": {"value": 101},
+            }
+        ],
+    },
+}
 CLOSES = {
-    "BTC-USDT": ["100", "101", "102", "103", "104", "105"],
-    "ETH-USDT": ["50", "51", "52", "53", "55", "58"],
+    "BTC-USDT": ["100", "102", "101", "103", "102", "100"],
+    "ETH-USDT": ["50", "51", "50", "52", "51", "50"],
     # 版本之外的标的：用来验证「请求的标的不在版本里」这条错误路径。
     "SOL-USDT": ["10", "11", "12", "13", "14", "15"],
 }
@@ -111,6 +137,112 @@ def seed_long_market(count: int = 70) -> dict[str, list[Decimal]]:
     return closes
 
 
+def seed_wave_market(
+    inst_ids: Sequence[str] = ("BTC-USDT",),
+    *,
+    count: int = 120,
+    bar: str = "1d",
+    period: float = 8.0,
+    amplitude: float = 6.0,
+    noise: float = 0.0,
+) -> str:
+    """写入一条来回摆动的行情，返回第一根 K 线的业务日。
+
+    条件在区间里多次穿越，回测因此能读到多笔已完成的交易。各标的共用同一个相位与
+    振幅、只有基准价不同：条件对每个标的独立求值，成交笔数由各自的穿越次数决定。
+    """
+
+    sync_instruments(
+        [
+            make_ref(inst_id=inst_id, base_ccy=inst_id.split("-")[0], inst_category="1")
+            for inst_id in inst_ids
+        ]
+    )
+    timeframe = Timeframe.parse(bar)
+    step = timedelta(seconds=timeframe.seconds)
+    for offset, inst_id in enumerate(inst_ids):
+        base = 100 + 10 * offset
+        closes = [
+            Decimal(f"{base + amplitude * sin(index / period) + noise * sin(index * 1.7):.4f}")
+            for index in range(count)
+        ]
+        upsert_candles(
+            [
+                Bar(
+                    inst_id=inst_id,
+                    timeframe=timeframe,
+                    open_time=AS_OF - step * (count - 1 - index),
+                    open=value,
+                    high=value,
+                    low=value,
+                    close=value,
+                    volume=Decimal("10"),
+                    confirm=True,
+                    source=SOURCE,
+                )
+                for index, value in enumerate(closes)
+            ]
+        )
+    return (AS_OF - step * (count - 1)).date().isoformat()
+
+
+def close_condition(op: str, value: float) -> dict[str, object]:
+    """「收盘价与一个常量比较」的条件行。"""
+
+    return {
+        "left": {"indicator": "close", "output": "close"},
+        "op": op,
+        "right": {"value": value},
+    }
+
+
+def threshold_rule(entry: float, exit_: float) -> dict[str, object]:
+    """收盘价上穿 `entry` 进场、下穿 `exit_` 出场。"""
+
+    return {
+        "entry": {"logic": "and", "conditions": [close_condition("cross_above", entry)]},
+        "exit": {"logic": "or", "conditions": [close_condition("cross_below", exit_)]},
+    }
+
+
+def keltner_rule(mult: float) -> dict[str, object]:
+    """收盘价上穿肯特纳通道上轨进场、跌回上轨下方出场；`mult` 是通道倍数。
+
+    进场与出场都挂在上轨上：通道倍数一变，穿越的时刻与笔数都会跟着变，参数是否真的
+    参与计算因此可以直接从成交上看出来。
+    """
+
+    return {
+        "entry": {
+            "logic": "and",
+            "conditions": [
+                {
+                    "left": {"indicator": "close", "output": "close"},
+                    "op": "cross_above",
+                    "right": {"indicator": "keltner", "output": "upper", "mult": mult},
+                }
+            ],
+        },
+        "exit": {
+            "logic": "or",
+            "conditions": [
+                {
+                    "left": {"indicator": "close", "output": "close"},
+                    "op": "cross_below",
+                    "right": {"indicator": "keltner", "output": "upper", "mult": mult},
+                }
+            ],
+        },
+    }
+
+
+def trade_timeline(client: TestClient, run_id: str) -> list[tuple[str, str, str]]:
+    """一次运行的成交时刻与方向；用来逐笔对照两条回测是否不同。"""
+
+    detail = client.get(f"/api/backtests/{run_id}").json()
+    return [(trade["entry_time"], trade["exit_time"], trade["side"]) for trade in detail["trades"]]
+
+
 @pytest.fixture()
 def version_id(client: TestClient) -> str:
     """一个相对价值版本：两只加密现货、三日回看窗口，区间与行情逐根对齐。"""
@@ -120,6 +252,7 @@ def version_id(client: TestClient) -> str:
         name="BTC/ETH 相对价值",
         category="relative_value",
         direction="long_short",
+        rule=RULE,
         params=PAIR_PARAMS,
         inst_ids=list(INSTRUMENTS),
     ).current_version_id
@@ -361,13 +494,17 @@ def test_target_outside_the_version_is_400(client: TestClient, version_id: str) 
     assert "不在策略版本" in response.json()["detail"]
 
 
-def test_missing_candles_are_503(client: TestClient, version_id: str) -> None:
-    """该来源没有同步过行情：503 明确提示先同步行情，不伪装成零交易结果。"""
+def test_missing_candles_are_400(client: TestClient, version_id: str) -> None:
+    """该来源没有同步过行情：400 说清是哪个标的、来源给错了，不伪装成零交易结果。
+
+    回测不再先跑模板回放，缺行情的判定统一走逐标的的读取路径（与批量里第二个标的
+    缺行情同一条），因此这里从 503 变成 400，说明文字更具体。
+    """
 
     response = client.post("/api/backtests", json=payload(version_id, data_source="okx_swap"))
-    assert response.status_code == 503
+    assert response.status_code == 400
     assert "K 线" in response.json()["detail"]
-    assert "先同步行情" in response.json()["detail"]
+    assert "okx_swap" in response.json()["detail"]
 
 
 def test_sizing_cap_limits_the_weight(client: TestClient, version_id: str) -> None:
@@ -391,9 +528,10 @@ def test_sizing_cap_limits_the_weight(client: TestClient, version_id: str) -> No
 
     capped_detail = client.get(f"/api/backtests/{capped['run_id']}").json()
     full_detail = client.get(f"/api/backtests/{full['run_id']}").json()
-    capped_qty = sum(Decimal(trade["qty"]) for trade in capped_detail["trades"])
-    full_qty = sum(Decimal(trade["qty"]) for trade in full_detail["trades"])
-    assert capped_qty < full_qty
+    # 逐笔交易里混着逐根调仓的碎单，求和不再等于建仓数量；目标敞口直接反映被压住的
+    # 权重：每笔金额 2000 / 初始资金 10000 = 0.2，满仓是 1。
+    assert Decimal(capped_detail["portfolio"]["net_exposure"]) == Decimal("0.2")
+    assert Decimal(full_detail["portfolio"]["net_exposure"]) == Decimal("1")
 
 
 def test_invalid_sizing_is_400(client: TestClient, version_id: str) -> None:
@@ -450,6 +588,7 @@ def test_batch_failure_leaves_no_partial_rows(client: TestClient) -> None:
         name="BTC/ETH 相对价值",
         category="relative_value",
         direction="long_short",
+        rule=RULE,
         params=PAIR_PARAMS,
         inst_ids=INSTRUMENTS,
     )
@@ -559,6 +698,7 @@ def test_chart_overlays_match_the_saved_candles(client: TestClient) -> None:
         name="长窗口相对价值",
         category="relative_value",
         direction="long_short",
+        rule=RULE,
         params=PAIR_PARAMS,
         inst_ids=list(INSTRUMENTS),
     )
@@ -829,6 +969,7 @@ def test_missing_candles_detail_names_window_count_and_earliest_bar(
         name="BTC/ETH 相对价值",
         category="relative_value",
         direction="long_short",
+        rule=RULE,
         params=PAIR_PARAMS,
         inst_ids=INSTRUMENTS,
     )
@@ -892,6 +1033,7 @@ def test_legacy_okx_source_points_at_the_stored_source(client: TestClient) -> No
         name="BTC/ETH 相对价值",
         category="relative_value",
         direction="long_short",
+        rule=RULE,
         params=PAIR_PARAMS,
         inst_ids=INSTRUMENTS,
     )
@@ -941,3 +1083,134 @@ def test_replay_trade_events_carry_the_fill_amount(client: TestClient, version_i
     assert replay["trades"]
     for event in replay["trades"]:
         assert Decimal(event["amount"]) == Decimal(event["price"]) * Decimal(event["qty"])
+
+
+def test_conditions_drive_the_trades(client: TestClient) -> None:
+    """AC1：同一标的、区间与周期，只有条件不同的两个版本，成交与净值曲线不同。"""
+
+    start = seed_wave_market(("BTC-USDT",), count=120)
+    window = {"start_date": start, "end_date": "2026-11-10"}
+    narrow = make_strategy(
+        name="上穿 103",
+        direction="long_only",
+        rule=threshold_rule(103, 103),
+        inst_ids=["BTC-USDT"],
+    )
+    wide = make_strategy(
+        name="上穿 105",
+        direction="long_only",
+        rule=threshold_rule(105, 105),
+        inst_ids=["BTC-USDT"],
+    )
+
+    first = run_single(client, narrow.current_version_id, **window)
+    second = run_single(client, wide.current_version_id, **window)
+    assert first["run_id"] != second["run_id"]
+
+    left = trade_timeline(client, first["run_id"])
+    right = trade_timeline(client, second["run_id"])
+    assert left and right
+    assert left != right
+    assert sum(1 for a, b in zip_longest(left, right) if a != b) >= 5
+
+    left_curve = client.get(f"/api/backtests/{first['run_id']}").json()["equity_curve"]
+    right_curve = client.get(f"/api/backtests/{second['run_id']}").json()["equity_curve"]
+    assert [point["equity"] for point in left_curve] != [point["equity"] for point in right_curve]
+
+
+def test_changing_an_indicator_parameter_moves_the_trades(client: TestClient) -> None:
+    """AC3：同一策略只把肯特纳通道倍数从 2.25 改成 3.25，成交笔数与净值曲线变化。"""
+
+    start = seed_wave_market(("BTC-USDT",), count=120, period=6.0, amplitude=5.0, noise=0.8)
+    window = {"start_date": start, "end_date": "2026-11-10"}
+    narrow = make_strategy(
+        name="通道 2.25",
+        direction="long_only",
+        rule=keltner_rule(2.25),
+        inst_ids=["BTC-USDT"],
+    )
+    wide = make_strategy(
+        name="通道 3.25",
+        direction="long_only",
+        rule=keltner_rule(3.25),
+        inst_ids=["BTC-USDT"],
+    )
+
+    first = run_single(client, narrow.current_version_id, **window)
+    second = run_single(client, wide.current_version_id, **window)
+
+    left = trade_timeline(client, first["run_id"])
+    right = trade_timeline(client, second["run_id"])
+    assert left and right
+    assert left != right
+    assert first["metrics"]["trade_count"] != second["metrics"]["trade_count"]
+
+    left_curve = client.get(f"/api/backtests/{first['run_id']}").json()["equity_curve"]
+    right_curve = client.get(f"/api/backtests/{second['run_id']}").json()["equity_curve"]
+    assert [point["equity"] for point in left_curve] != [point["equity"] for point in right_curve]
+
+
+def test_fifteen_minute_three_instrument_keltner_adx_scenario(client: TestClient) -> None:
+    """AC5：`15m` + 三个标的 + `KC 2.25 / KC 3.25 / ADX >= 30` 跑通并读到交易。
+
+    进场：收盘价上穿肯特纳通道上轨（倍数 2.25）且 ADX 不低于 30；
+    出场：收盘价下穿肯特纳通道上轨（倍数 3.25）。
+    """
+
+    inst_ids = ["BTC-USDT", "ETH-USDT", "SOL-USDT"]
+    start = seed_wave_market(inst_ids, count=384, bar="15m", period=12.0, amplitude=4.0)
+    rule = {
+        "entry": {
+            "logic": "and",
+            "conditions": [
+                {
+                    "left": {"indicator": "close", "output": "close"},
+                    "op": "cross_above",
+                    "right": {"indicator": "keltner", "output": "upper", "mult": 2.25},
+                },
+                {
+                    "left": {"indicator": "adx", "output": "adx"},
+                    "op": "gte",
+                    "right": {"value": 30},
+                },
+            ],
+        },
+        "exit": {
+            "logic": "or",
+            "conditions": [
+                {
+                    "left": {"indicator": "close", "output": "close"},
+                    "op": "cross_below",
+                    "right": {"indicator": "keltner", "output": "upper", "mult": 3.25},
+                }
+            ],
+        },
+    }
+    strategy = make_strategy(
+        name="15m 肯特纳 + ADX",
+        bar="15m",
+        direction="long_only",
+        rule=rule,
+        inst_ids=inst_ids,
+    )
+
+    created = client.post(
+        "/api/backtests",
+        json=payload(
+            strategy.current_version_id,
+            bar="15m",
+            start_date=start,
+            end_date="2026-11-10",
+            targets={"mode": "list", "inst_ids": inst_ids},
+        ),
+    )
+    assert created.status_code == 202, created.text
+    batch = created.json()
+    assert batch["status"] == "succeeded"
+    assert len(batch["run_ids"]) == 3
+
+    trades = 0
+    for run_id in batch["run_ids"]:
+        detail = client.get(f"/api/backtests/{run_id}").json()
+        trades += len(detail["trades"])
+    assert trades > 0, "该场景必须真的产生成交，否则验不出条件已接入"

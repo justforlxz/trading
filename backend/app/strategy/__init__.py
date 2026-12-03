@@ -88,11 +88,11 @@ from app.strategy.registry import (
     register_strategy,
     register_template,
 )
+from app.strategy.rule_targets import condition_targets
 from app.strategy.service import (
     InstanceRecord,
     create_instance,
     delete_instance,
-    evaluate_replay,
     get_instance,
     list_instances,
     list_replays,
@@ -162,11 +162,11 @@ __all__ = [
     "check_constraints",
     "check_transition",
     "condition_catalog",
+    "condition_targets",
     "create_instance",
     "create_strategy",
     "create_version",
     "delete_instance",
-    "evaluate_replay",
     "get_component",
     "get_instance",
     "get_strategy",

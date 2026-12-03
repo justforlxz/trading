@@ -10,12 +10,16 @@
 `targets` 因此决定「这些标的中哪些各跑一次」，顺序按 `app.jobs.resolve_scope` 的
 口径。发起接口返回其中第一条，完整清单由 `GET /backtests` 给出。
 
-## 目标组合来自策略回放
+## 目标组合来自策略版本的条件规则
 
-每个时点的目标组合由策略实例在**同一个数据源**上回放得出（`strategy.evaluate_replay`
-的 `source` 固定为请求的 `data_source`）：回测一次只允许一个数据源，跨源拼接会让
-时间轴与净值失去意义。回放给出的是多腿组合，本端点只取当前这条运行对应标的的那条腿，
-因此同一次批量里每个标的各用自己的资金与自己的腿，互相不共享账户。
+每个时点的目标组合由版本的 `rule_json` 在**同一个数据源**的 K 线上逐根求值得出
+（`strategy.condition_targets`）：回测一次只允许一个数据源，跨源拼接会让时间轴与净值
+失去意义。每个标的独立求值自己的进场/出场条件，本端点只保留当前这条运行对应标的的那
+条腿，因此同一次批量里每个标的各用自己的资金与自己的腿，互相不共享账户。
+
+策略版本的 `category` 与 `parameters` 现在只做记录（写进运行的身份与列表），不再参与
+目标组合的生成；`exit.take_profit_pct` / `exit.stop_loss_pct` / `exit.reverse_signal`
+与 `position_sizing.max_positions` 仍未参与计算。
 
 ## 仓位上限
 
@@ -106,7 +110,7 @@ from app.strategy import (
     StrategyVersionRecord,
     TargetLeg,
     TargetPortfolio,
-    evaluate_replay,
+    condition_targets,
     get_template,
     get_user_strategy,
     get_version_by_id,
@@ -214,7 +218,6 @@ def _create_backtest(payload: BacktestRequest) -> BacktestBatchResponse:
 
     known = {row.symbol: row for row in list_instruments()}
     instruments = [known[inst_id] for inst_id in inst_ids]
-    outcome = evaluate_replay(instance, start=start, end=end, source=payload.data_source)
     request_payload = payload.model_dump(mode="json")
 
     # 先把每个标的都算成一份待落库的计划：任何一步失败时数据库里还没有任何一行。
@@ -231,7 +234,7 @@ def _create_backtest(payload: BacktestRequest) -> BacktestBatchResponse:
             bars=by_key,
             instruments={instrument.product_key: _instrument_ref(instrument)},
             targets=_targets(
-                outcome.targets,
+                condition_targets(version.rule_json, bars, product_key=instrument.product_key),
                 instrument,
                 timeline,
                 weight_cap,
@@ -642,11 +645,13 @@ def _require_run(run_id: str) -> BacktestRunRecord:
 
 
 def _version_instance(version: StrategyVersionRecord) -> InstanceRecord:
-    """把不可变策略版本投影成模板引擎可执行的实例。
+    """把不可变策略版本投影成实例记录，只用来校验并记录本次运行的参数。
 
-    用户策略的 `category` 就是模板登记名（方向性 / 相对价值这类组合方式）；版本的
-    `parameters` 是这套模板的参数。投影只发生在内存里，不写 `strategy_instances`：
-    回测的历史事实由 `backtest_runs` 与 `strategy_linked_backtests` 保存，不依赖实例表。
+    目标组合不再由模板生成（信号来源是版本的 `rule_json`，见 `condition_targets`），
+    这里保留的是「策略类别必须能对上模板」这条既有校验，以及把版本的 `parameters`
+    按模板参数表补全后写进运行身份——列表与详情页读的就是这份参数。投影只发生在内存
+    里，不写 `strategy_instances`：回测的历史事实由 `backtest_runs` 与
+    `strategy_linked_backtests` 保存，不依赖实例表。
     """
 
     strategy = get_user_strategy(version.strategy_id)

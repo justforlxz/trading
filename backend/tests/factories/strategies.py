@@ -19,6 +19,31 @@ from app.strategy import (
 
 __all__ = ["make_instance", "make_strategy", "patch_instance"]
 
+#: 默认规则：收盘价上穿 20 日均线进场、下穿出场。真实行情上会来回穿越，回测因此能
+#: 读到已完成的交易；需要「只改条件就改变成交」的用例自己传一份 `rule`。
+_DEFAULT_CONDITIONS: dict[str, object] = {
+    "entry": {
+        "logic": "and",
+        "conditions": [
+            {
+                "left": {"indicator": "close", "output": "close"},
+                "op": "cross_above",
+                "right": {"indicator": "sma", "period": 20},
+            }
+        ],
+    },
+    "exit": {
+        "logic": "or",
+        "conditions": [
+            {
+                "left": {"indicator": "close", "output": "close"},
+                "op": "cross_below",
+                "right": {"indicator": "sma", "period": 20},
+            }
+        ],
+    },
+}
+
 
 def make_strategy(
     *,
@@ -27,34 +52,18 @@ def make_strategy(
     description: str | None = None,
     bar: str = "1d",
     direction: str = "long_short",
+    rule: Mapping[str, object] | None = None,
     params: Mapping[str, object] | None = None,
     inst_ids: Sequence[str],
 ) -> StrategyRecord:
     """建一条带首版草稿的用户策略，供回测入口按版本标识使用。"""
 
-    rule = {
+    conditions = _DEFAULT_CONDITIONS if rule is None else rule
+    rule_json = {
         "timeframe": bar,
         "direction": direction,
-        "entry": {
-            "logic": "and",
-            "conditions": [
-                {
-                    "left": {"indicator": "sma", "period": 20},
-                    "op": "gt",
-                    "right": {"indicator": "sma", "period": 60},
-                }
-            ],
-        },
-        "exit": {
-            "logic": "or",
-            "conditions": [
-                {
-                    "left": {"indicator": "sma", "period": 20},
-                    "op": "lt",
-                    "right": {"indicator": "sma", "period": 60},
-                }
-            ],
-        },
+        "entry": conditions["entry"],
+        "exit": conditions["exit"],
     }
     return create_strategy(
         name=name,
@@ -62,7 +71,7 @@ def make_strategy(
         description=description,
         timeframe=bar,
         direction=direction,
-        rule_json=rule,
+        rule_json=rule_json,
         parameters=params,
         instrument_ids=inst_ids,
         cost_model=None,

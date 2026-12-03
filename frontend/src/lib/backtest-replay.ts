@@ -16,8 +16,10 @@ import type {
   BacktestTradeRow,
 } from "./api";
 
-/** 画布宽度：与原型一致，按 viewBox 等比铺满容器。 */
-export const REPLAY_WIDTH = 1080;
+/** 画布宽度：与 K 线 + 累计收益两段的总高度（450）一起决定 viewBox 比例 760:450 ≈ 1.69。
+ * 回放页把图放进 1.6fr 的左栏（1440 下约 631px 宽），按这个比例铺满后高度约 374px，
+ * 既不用留黑边，也高于「900 宽下不低于 360px」的下限。 */
+export const REPLAY_WIDTH = 760;
 /** 左侧价格刻度区的宽度。 */
 export const REPLAY_LABEL_WIDTH = 92;
 /** 右侧留白。 */

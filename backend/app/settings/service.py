@@ -144,6 +144,10 @@ DEFAULT_DATA_SOURCES: dict[str, Any] = {
 # 与签名密钥只经环境变量注入，不在这份文档里，也不经 HTTP 回读。
 DEFAULT_NOTIFICATIONS: dict[str, Any] = {
     "channels": ["browser"],
+    # 通知里链接的站点地址；空串表示通知不带链接（Telegram 不传按钮，浏览器点击回首页）。
+    # 它是用户自己填的地址，不从请求头 `Host` 推断：反代后面的进程看到的 `Host` 未必是
+    # 用户浏览器里的那个地址。
+    "base_url": "",
     "telegram": {"chat_id": ""},
     "webhook": {"url": ""},
 }
@@ -399,6 +403,9 @@ def _notifications_view(value: Mapping[str, Any]) -> dict[str, Any]:
             )
         ),
         "subscriptions": _subscriptions_view(value.get("subscriptions")),
+        # 尾部斜杠在这里统一去掉：写路径与读路径都经过本函数，存进去与读回来的值一致，
+        # 拼链接时不会出现 `//watchlist`。
+        "base_url": _nested_text(value, "base_url").rstrip("/"),
         "telegram": {"chat_id": _nested_text(value.get("telegram"), "chat_id")},
         "webhook": {"url": _nested_text(value.get("webhook"), "url")},
     }

@@ -1,7 +1,6 @@
 /** React 绑定：把共享推送连接的状态与事件映射成页面可用的状态。 */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useNavigate } from "react-router-dom";
 
 import {
   NotifiedAlerts,
@@ -131,7 +130,6 @@ export function usePositionStream(): {
  */
 export function useAlertNotifications(): void {
   const owner = useOwner();
-  const navigate = useNavigate();
   const seen = useRef<NotifiedAlerts>();
 
   if (seen.current === undefined) seen.current = new NotifiedAlerts();
@@ -143,8 +141,8 @@ export function useAlertNotifications(): void {
       permission: currentPermissionState(),
       seen: seen.current as NotifiedAlerts,
       onActivate: (alert) => {
-        const path = alertNavigationPath(alert);
-        if (path !== null) navigate(path);
+        // 当前标签跳转（不另开窗口）：整页导航保证目标页重新挂载，高亮才会被读到。
+        window.location.assign(alertNavigationPath(alert));
       },
     });
   });

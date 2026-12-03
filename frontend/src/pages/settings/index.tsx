@@ -495,6 +495,21 @@ export function SettingsView({
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3">
+            <label className="space-y-1.5 text-sm">
+              <span className="text-muted-foreground">通知链接地址</span>
+              <input
+                className={INPUT_CLASS}
+                placeholder="https://trading.example.com"
+                value={draft.notifications.baseUrl}
+                onChange={(event) =>
+                  onDraftChange("notifications", { baseUrl: event.target.value })
+                }
+              />
+              <span className="block text-xs text-muted-foreground">
+                留空则通知不带链接；必须以 http:// 或 https:// 开头。Telegram
+                消息的按钮与浏览器通知的点击跳转都指向这个地址下的自选页。
+              </span>
+            </label>
             <div className="rounded-md border px-3 py-1">
               <FactRow label="浏览器权限" value={notificationPermissionLabel(notificationPermission)} />
             </div>

@@ -49,6 +49,7 @@
     "auto_trading_enabled": false
   },
   "notifications": {
+    "base_url": "",
     "channels": [
       "browser"
     ],

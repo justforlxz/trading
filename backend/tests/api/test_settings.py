@@ -40,6 +40,7 @@ DEFAULT_RISK_DEFAULTS = {
 }
 DEFAULT_NOTIFICATIONS = {
     "channels": ["browser"],
+    "base_url": "",
     "telegram": {"chat_id": "", "token_configured": False},
     "webhook": {"url": "", "secret_configured": False},
 }
@@ -203,6 +204,68 @@ def test_webhook_url_must_be_http_or_https(client: TestClient) -> None:
     )
 
     assert response.status_code == 422
+
+
+def test_notification_base_url_round_trips_and_strips_trailing_slash(client: TestClient) -> None:
+    """AC1：地址保存后读回一致；带尾部斜杠的地址存进去没有斜杠。"""
+
+    saved = client.patch(
+        "/api/settings",
+        json={"notifications": {"base_url": "  https://trading.example.invalid//  "}},
+    )
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["notifications"]["base_url"] == "https://trading.example.invalid"
+    assert (
+        client.get("/api/settings").json()["notifications"]["base_url"]
+        == "https://trading.example.invalid"
+    )
+
+    # 空串是合法值：表示通知不带链接。
+    cleared = client.patch("/api/settings", json={"notifications": {"base_url": ""}})
+
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["notifications"]["base_url"] == ""
+
+
+def test_notification_base_url_must_be_http_or_https(client: TestClient) -> None:
+    """AC1：非 http/https 的地址当场 400，且不写进设置文档。"""
+
+    response = client.patch(
+        "/api/settings", json={"notifications": {"base_url": "ftp://example.invalid"}}
+    )
+
+    assert response.status_code == 400
+    assert "http://" in response.json()["detail"]
+    assert client.get("/api/settings").json()["notifications"]["base_url"] == ""
+
+
+def test_patching_only_base_url_keeps_the_rest_of_the_notification_group(
+    client: TestClient,
+) -> None:
+    """只改站点地址：通道开关、订阅与两个接收方都保持原值。"""
+
+    client.patch(
+        "/api/settings",
+        json={
+            "notifications": {
+                "channels": ["telegram"],
+                "telegram": {"chat_id": "-1001234567890"},
+                "webhook": {"url": "https://example.invalid/hooks/trading"},
+            }
+        },
+    )
+
+    response = client.patch(
+        "/api/settings", json={"notifications": {"base_url": "https://trading.example.invalid"}}
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()["notifications"]
+    assert body["base_url"] == "https://trading.example.invalid"
+    assert body["channels"] == ["telegram"]
+    assert body["telegram"]["chat_id"] == "-1001234567890"
+    assert body["webhook"]["url"] == "https://example.invalid/hooks/trading"
 
 
 def test_empty_notification_group_is_rejected(client: TestClient) -> None:

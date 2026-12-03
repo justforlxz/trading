@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  HIGHLIGHT_ALERT_KEY,
   NOTIFIED_ALERTS_KEY,
   alertNotificationBody,
   NotifiedAlerts,
   alertNavigationPath,
+  consumeHighlightAlert,
   notificationPermissionLabel,
   notifyAlert,
   permissionState,
+  rememberAlertForHighlight,
   type NotificationDeps,
 } from "./notifications";
 import type { AlertCreatedData } from "./stream";
@@ -32,6 +35,10 @@ class MemoryStorage {
 
   setItem(key: string, value: string): void {
     this.values.set(key, value);
+  }
+
+  removeItem(key: string): void {
+    this.values.delete(key);
   }
 }
 
@@ -93,9 +100,39 @@ describe("单击通知跳转", () => {
     expect(alertNavigationPath(ALERT)).toBe("/watchlist/XAAPL-USDT");
   });
 
-  it("没有标的时不跳转，只聚焦窗口", () => {
-    expect(alertNavigationPath({ instrument_id: null })).toBeNull();
-    expect(alertNavigationPath({ instrument_id: "   " })).toBeNull();
+  it("标的标识按 URL 编码后进路径", () => {
+    expect(alertNavigationPath({ instrument_id: "XAAPL/USDT" })).toBe(
+      "/watchlist/XAAPL%2FUSDT",
+    );
+  });
+
+  it("没有标的（大盘 / 利率类）回落到首页", () => {
+    expect(alertNavigationPath({ instrument_id: null })).toBe("/");
+    expect(alertNavigationPath({ instrument_id: "   " })).toBe("/");
+  });
+});
+
+describe("高亮提醒的传递", () => {
+  it("跳转前把提醒 id 写进 sessionStorage", () => {
+    const storage = new MemoryStorage();
+
+    rememberAlertForHighlight("al_1", storage);
+
+    expect(storage.getItem(HIGHLIGHT_ALERT_KEY)).toBe("al_1");
+  });
+
+  it("目标页读一次就删，刷新后不再高亮", () => {
+    const storage = new MemoryStorage();
+    rememberAlertForHighlight("al_1", storage);
+
+    expect(consumeHighlightAlert(storage)).toBe("al_1");
+    expect(storage.getItem(HIGHLIGHT_ALERT_KEY)).toBeNull();
+    expect(consumeHighlightAlert(storage)).toBeNull();
+  });
+
+  it("存储不可用时不报错", () => {
+    expect(() => rememberAlertForHighlight("al_1", null)).not.toThrow();
+    expect(consumeHighlightAlert(null)).toBeNull();
   });
 });
 

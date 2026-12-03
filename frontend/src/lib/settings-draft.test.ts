@@ -18,6 +18,7 @@ import {
 
 const NOTIFICATIONS: NotificationSettings = {
   channels: ["browser", "telegram"],
+  base_url: "https://trading.example.invalid",
   subscriptions: {
     browser: { types: ["risk", "strategy"], min_severity: "warning" },
     telegram: { types: [], min_severity: "warning" },
@@ -74,6 +75,7 @@ describe("通知设置草稿", () => {
   it("接口的嵌套分组拍平成草稿，缺项按未配置处理", () => {
     expect(toNotificationDraft(NOTIFICATIONS)).toEqual({
       channels: ["browser", "telegram"],
+      baseUrl: "https://trading.example.invalid",
       subscriptions: {
         browser: { types: ["risk", "strategy"], minSeverity: "warning" },
         telegram: { types: [], minSeverity: "warning" },
@@ -84,6 +86,7 @@ describe("通知设置草稿", () => {
     });
     expect(toNotificationDraft({})).toEqual({
       channels: [],
+      baseUrl: "",
       subscriptions: {
         browser: { types: [], minSeverity: "info" },
         telegram: { types: [], minSeverity: "info" },
@@ -115,10 +118,11 @@ describe("通知设置草稿", () => {
     expect(withChannel(["browser"], "telegram", false)).toEqual(["browser"]);
   });
 
-  it("保存载荷带全四个子项，接收方去空白", () => {
+  it("保存载荷带全五个子项，站点地址与接收方去空白", () => {
     expect(
       notificationsPatch({
         channels: ["telegram"],
+        baseUrl: "  https://trading.example.invalid  ",
         subscriptions: {
           browser: { types: ["risk"], minSeverity: "warning" },
           telegram: { types: [], minSeverity: "critical" },
@@ -129,6 +133,7 @@ describe("通知设置草稿", () => {
       }),
     ).toEqual({
       channels: ["telegram"],
+      base_url: "https://trading.example.invalid",
       subscriptions: {
         browser: { types: ["risk"], min_severity: "warning" },
         telegram: { types: [], min_severity: "critical" },

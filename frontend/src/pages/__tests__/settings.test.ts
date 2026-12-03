@@ -41,6 +41,7 @@ const SETTINGS: SettingsResponse = {
   },
   notifications: {
     channels: ["browser", "telegram"],
+    base_url: "https://trading.example.invalid",
     telegram: { chat_id: "-1001234567890", token_configured: true },
     webhook: { url: "https://example.invalid/hooks/trading", secret_configured: false },
   },
@@ -345,6 +346,7 @@ describe("设置页", () => {
         ...SETTINGS,
         notifications: {
           channels: SETTINGS.notifications.channels,
+          base_url: "",
           telegram: { chat_id: "", token_configured: true },
           webhook: { url: "", secret_configured: false },
         },
@@ -353,6 +355,7 @@ describe("设置页", () => {
         ...SETTINGS,
         notifications: {
           channels: SETTINGS.notifications.channels,
+          base_url: "",
           telegram: { chat_id: "", token_configured: true },
           webhook: { url: "", secret_configured: false },
         },

@@ -6364,9 +6364,14 @@ export interface components {
         };
         /**
          * NotificationSettings
-         * @description 通知通道开关、两个可编辑的接收方，以及按通道的类型订阅。
+         * @description 通知通道开关、站点地址、两个可编辑的接收方，以及按通道的类型订阅。
          */
         NotificationSettings: {
+            /**
+             * Base Url
+             * @default
+             */
+            base_url: string;
             /** Channels */
             channels?: string[];
             subscriptions?: components["schemas"]["NotificationSubscriptions"];
@@ -6376,8 +6381,13 @@ export interface components {
         /**
          * NotificationSettingsUpdate
          * @description 按子项改通知设置：不提交的子项保持原值，空通道清单表示一个通道都不开。
+         *
+         *     `base_url` 的协议校验放在路由层：非 `http://` / `https://` 开头要返回 400（与
+         *     「置顶标的必须在自选里」同一套错误形状），而不是契约层的 422。
          */
         NotificationSettingsUpdate: {
+            /** Base Url */
+            base_url?: string | null;
             /** Channels */
             channels?: string[] | null;
             subscriptions?: components["schemas"]["NotificationSubscriptionsUpdate"] | null;
@@ -7759,6 +7769,7 @@ export interface components {
          *         "auto_trading_enabled": false
          *       },
          *       "notifications": {
+         *         "base_url": "",
          *         "channels": [
          *           "browser"
          *         ],

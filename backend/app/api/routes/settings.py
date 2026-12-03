@@ -19,6 +19,7 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -238,6 +239,8 @@ def _notifications(payload: SettingsUpdateRequest) -> dict[str, Any] | None:
     values: dict[str, Any] = {}
     if group.channels is not None:
         values["channels"] = list(group.channels)
+    if group.base_url is not None:
+        values["base_url"] = _base_url_for_save(group.base_url)
     if group.subscriptions is not None:
         # 只带提交出来的通道与字段：未提交的由 `save_settings` 保留库中原值。
         values["subscriptions"] = group.subscriptions.model_dump(mode="json", exclude_none=True)
@@ -246,6 +249,23 @@ def _notifications(payload: SettingsUpdateRequest) -> dict[str, Any] | None:
     if group.webhook is not None:
         values["webhook"] = {"url": group.webhook.url}
     return values
+
+
+def _base_url_for_save(value: str) -> str:
+    """通知链接地址：空串允许（表示通知不带链接），非空必须是 http 或 https。
+
+    尾部斜杠在这里去掉再存：拼链接时统一补 `/watchlist`，存着斜杠就会拼出 `//watchlist`。
+    协议不合法当场 400，与置顶清单的校验同一套错误形状——它不是请求形状错误（422），
+    而是用户填了一个用不了的地址。
+    """
+
+    url = value.strip().rstrip("/")
+    # 用 `urlparse` 而不是字面量前缀：`http:foo` 这种没有 `//` 的写法解析出的 netloc
+    # 是空的，拼出来的链接会指到别处，必须一起挡掉。
+    parsed = urlparse(url)
+    if url and (parsed.scheme not in {"http", "https"} or not parsed.netloc):
+        raise ValidationError("通知链接地址必须以 http:// 或 https:// 开头")
+    return url
 
 
 def _api_key(payload: SettingsUpdateRequest) -> str | None:
@@ -260,6 +280,7 @@ def _notification_settings(record: SettingsRecord) -> NotificationSettings:
     webhook = record.notifications.get("webhook", {})
     return NotificationSettings(
         channels=[str(item) for item in record.notifications.get("channels", [])],
+        base_url=str(record.notifications.get("base_url", "")),
         subscriptions=_notification_subscriptions(record),
         telegram=TelegramSettings(
             chat_id=str(telegram.get("chat_id", "")),

@@ -47,6 +47,7 @@ PACKAGES: tuple[str, ...] = (
     "journal",
     "macro",
     "market",
+    "news",
     "opportunity",
     "portfolio",
     "positions",
@@ -119,6 +120,10 @@ ALLOWED_DEPS: dict[str, frozenset[str]] = {
     # 自选行要在后端补趋势、RSI 与 ATR，指标计算必须复用 `app.indicators`，
     # 不能在域内重写一套与详情页/回测不同的算法。
     "watchlist": frozenset({"shared", "db", "activity", "instrument", "market", "indicators"}),
+    # 新闻渠道：searxng 搜索 → 三层去重 → 落 `news_items` / `news_instruments`。
+    # 查询面来自关注列表（只读）、地址与别名来自设置文档；它不写任何其它域的表，
+    # 也不反向依赖调度层（定时装配在 `app/jobs`）。
+    "news": frozenset({"db", "settings", "watchlist"}),
     "opportunity": frozenset({"db", "instrument", "market"}),
     "portfolio": frozenset({"db", "instrument", "strategy"}),
     # 持仓域读取 OKX 只读快照与已落库行情；不把账户字段塞进交易端口。

@@ -28,6 +28,7 @@ from app.db.init import alembic_config
 from app.exchange import OrderSubmission  # noqa: F401
 from app.instrument import Instrument  # noqa: F401
 from app.market import Candle  # noqa: F401
+from app.news import NewsInstrumentRow, NewsItemRow  # noqa: F401
 from app.portfolio import (  # noqa: F401
     AllocationRow,
     PortfolioAdjustmentRow,
@@ -223,14 +224,51 @@ def test_research_alerts_activity_migration_and_legacy_price_alerts_removed() ->
 
 
 def test_external_market_tables_are_removed_at_head() -> None:
-    """0018 建出的外部事件与新闻表，在 0020 之后不再存在；同步任务表保留。"""
+    """0018 建出的外部事件表在 0020 之后不再存在；同步任务表保留。
+
+    新闻表在 0029 以**不同形状**重新建出来（去重靠 `url_canonical`，标的关联拆到
+    `news_instruments`），0018 那套字段不再存在。这里同时断言两件事，避免把「表名
+    回来了」误读成「旧设计回来了」。
+    """
 
     init_db()
 
     tables = _tables()
     assert "data_sync_jobs" in tables
     assert "market_events" not in tables
-    assert "news_items" not in tables
+    assert {"news_items", "news_instruments"} <= tables
+    with session_scope() as session:
+        news_columns = set(
+            session.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = 'news_items'"
+                )
+            ).scalars()
+        )
+    assert {
+        "id",
+        "url_canonical",
+        "title",
+        "summary",
+        "source_engine",
+        "source_domain",
+        "published_at",
+        "fetched_at",
+        "fingerprint",
+    } <= news_columns
+    assert not {"provider_id", "publisher", "tickers_json", "tags_json", "source"} & news_columns
+    with session_scope() as session:
+        news_indexes = set(
+            session.execute(
+                text(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE schemaname = current_schema() AND tablename = 'news_items'"
+                )
+            ).scalars()
+        )
+    # `published_at` 给「最近的新闻」倒序读，`fetched_at` 给保留窗口的过期清理。
+    assert {"ix_news_items_published", "ix_news_items_fetched"} <= news_indexes
     with session_scope() as session:
         columns = set(
             session.execute(

@@ -138,6 +138,16 @@ DEFAULT_DATA_SOURCES: dict[str, Any] = {
         "symbols": ["SPY", "QQQ"],
         "scheduler": {"minute": "1m"},
     },
+    #: 新闻分组的 searxng 地址不在设置文档里，它跟 OKX、宏观、美股一样只从
+    #: `app/config.py`（环境变量）读取。这里只有采集节奏、退避策略、保留窗口与
+    #: 「标的 → 额外搜索关键词」；同一篇文章被同一标的的多个关键词命中时关联表会有多行。
+    #: `retention_days` 是存储策略：抓取时间早于窗口的新闻在每轮采集之后清理。
+    "news": {
+        "scheduler": {"minute": "10m"},
+        "backoff": {"empty_rounds": 3, "minute": "30m"},
+        "retention_days": 7,
+        "aliases": {},
+    },
 }
 # 通知通道默认只开浏览器：浏览器通知是内置能力，不需要任何凭据。
 # `telegram.chat_id` 与 `webhook.url` 是非敏感的接收方信息，可以落库；对应的 bot token
@@ -268,6 +278,7 @@ def _data_sources_view(value: Mapping[str, Any]) -> dict[str, Any]:
         ],
         "macro": _macro_view(value.get("macro")),
         "equity": _equity_view(value.get("equity")),
+        "news": _news_view(value.get("news")),
     }
 
 
@@ -343,22 +354,71 @@ def _equity_view(value: Any) -> dict[str, Any]:
     }
 
 
+def _clean_aliases(value: Any) -> dict[str, list[str]]:
+    """`{标的: [关键词, ...]}` 的形状收紧：去空白、去空项、保持提交顺序。"""
+
+    if not isinstance(value, Mapping):
+        return {}
+    cleaned: dict[str, list[str]] = {}
+    for inst_id, texts in value.items():
+        if not isinstance(inst_id, str) or not inst_id.strip() or not isinstance(texts, list):
+            continue
+        items = [item.strip() for item in texts if isinstance(item, str) and item.strip()]
+        if items:
+            cleaned[inst_id.strip()] = items
+    return cleaned
+
+
+def _news_view(value: Any) -> dict[str, Any]:
+    """新闻分组：缺项用默认值补齐，已保存的值优先。
+
+    每个子项都按项合并：只改 `scheduler.minute` 时不能把 `aliases` 清空，否则「改一次
+    周期」会静默丢掉所有标的的关键词。别名表整体替换（提交的是完整清单），与美股的
+    标的清单同一约定。
+    """
+
+    defaults = DEFAULT_DATA_SOURCES["news"]
+    news = value if isinstance(value, Mapping) else {}
+    backoff = news.get("backoff")
+    backoff = backoff if isinstance(backoff, Mapping) else {}
+    empty_rounds = backoff.get("empty_rounds")
+    retention_days = news.get("retention_days")
+    aliases = news.get("aliases")
+    return {
+        "scheduler": _merge_scheduler(defaults.get("scheduler"), news.get("scheduler")),
+        "backoff": {
+            "empty_rounds": empty_rounds
+            if isinstance(empty_rounds, int) and not isinstance(empty_rounds, bool)
+            else defaults["backoff"]["empty_rounds"],
+            "minute": _merge_scheduler({"minute": defaults["backoff"]["minute"]}, backoff).get(
+                "minute", defaults["backoff"]["minute"]
+            ),
+        },
+        "retention_days": retention_days
+        if isinstance(retention_days, int) and not isinstance(retention_days, bool)
+        else defaults["retention_days"],
+        "aliases": _clean_aliases(aliases) if aliases is not None else dict(defaults["aliases"]),
+    }
+
+
 def _merge_data_sources(
     current: Mapping[str, Any],
     incoming: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """按分组合并数据源设置；`macro` 与 `equity` 再下探一层。
+    """按分组合并数据源设置；`macro`、`equity` 与 `news` 再下探一层。
 
     直接 `{**current, **incoming}` 会让「只改 vix.minute」把其它序列与调度周期一起覆盖
     掉。设置页只提交改动的字段，因此合并必须下探到 `series`、`scheduler` 与 `providers`。
-    美股的标的清单整体替换（提交的是完整清单），provider 与调度周期按提交项覆盖。
+    美股的标的清单整体替换（提交的是完整清单），provider 与调度周期按提交项覆盖；新闻的
+    别名表同样整体替换，地址、周期与退避轮次按提交项覆盖。
     """
 
     merged = dict(current)
     macro = incoming.get("macro")
     equity = incoming.get("equity")
+    news = incoming.get("news")
     for key, value in incoming.items():
-        if key not in {"macro", "equity"}:
+        if key not in {"macro", "equity", "news"}:
             merged[key] = value
     if isinstance(macro, Mapping):
         base = current.get("macro")
@@ -382,6 +442,31 @@ def _merge_data_sources(
                 base.get("scheduler"), equity.get("scheduler")
             )
         merged["equity"] = merged_equity
+    if isinstance(news, Mapping):
+        base = current.get("news")
+        base = base if isinstance(base, Mapping) else {}
+        merged_news: dict[str, Any] = dict(base)
+        retention_days = news.get("retention_days")
+        if isinstance(retention_days, int) and not isinstance(retention_days, bool):
+            merged_news["retention_days"] = retention_days
+        if isinstance(news.get("scheduler"), Mapping):
+            merged_news["scheduler"] = _merge_scheduler(
+                base.get("scheduler"), news.get("scheduler")
+            )
+        if isinstance(news.get("backoff"), Mapping):
+            merged_news["backoff"] = {
+                **_merge_scheduler(base.get("backoff"), news.get("backoff")),
+                "empty_rounds": news["backoff"].get(
+                    "empty_rounds", (base.get("backoff") or {}).get("empty_rounds")
+                ),
+            }
+        if isinstance(news.get("aliases"), Mapping):
+            merged_news["aliases"] = {
+                inst_id.strip(): [item.strip() for item in texts if isinstance(item, str)]
+                for inst_id, texts in news["aliases"].items()
+                if isinstance(inst_id, str) and inst_id.strip() and isinstance(texts, list)
+            }
+        merged["news"] = merged_news
     return _data_sources_view(merged)
 
 

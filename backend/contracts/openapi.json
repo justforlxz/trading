@@ -6245,6 +6245,9 @@
           "macro": {
             "$ref": "#/components/schemas/MacroSettings"
           },
+          "news": {
+            "$ref": "#/components/schemas/NewsSettings"
+          },
           "subscribed_instruments": {
             "items": {
               "type": "string"
@@ -6255,7 +6258,8 @@
         },
         "required": [
           "macro",
-          "equity"
+          "equity",
+          "news"
         ],
         "title": "DataSourceSettings",
         "type": "object"
@@ -6278,6 +6282,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/MacroSettingsUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "news": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewsSettingsUpdate"
               },
               {
                 "type": "null"
@@ -10450,6 +10464,188 @@
         "title": "MomentumIndicators",
         "type": "object"
       },
+      "NewsBackoffSettings": {
+        "description": "连续多少轮全空后退避，以及退避后的间隔。",
+        "properties": {
+          "empty_rounds": {
+            "minimum": 1.0,
+            "title": "Empty Rounds",
+            "type": "integer"
+          },
+          "minute": {
+            "title": "Minute",
+            "type": "string"
+          }
+        },
+        "required": [
+          "empty_rounds",
+          "minute"
+        ],
+        "title": "NewsBackoffSettings",
+        "type": "object"
+      },
+      "NewsBackoffSettingsUpdate": {
+        "additionalProperties": false,
+        "description": "退避策略：连续落空轮次与退避间隔。",
+        "properties": {
+          "empty_rounds": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Empty Rounds"
+          },
+          "minute": {
+            "anyOf": [
+              {
+                "enum": [
+                  "10m",
+                  "30m"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minute"
+          }
+        },
+        "title": "NewsBackoffSettingsUpdate",
+        "type": "object"
+      },
+      "NewsSchedulerSettings": {
+        "description": "新闻采集周期：`10m` / `30m`。",
+        "properties": {
+          "minute": {
+            "title": "Minute",
+            "type": "string"
+          }
+        },
+        "required": [
+          "minute"
+        ],
+        "title": "NewsSchedulerSettings",
+        "type": "object"
+      },
+      "NewsSchedulerSettingsUpdate": {
+        "additionalProperties": false,
+        "description": "采集周期，只接受实现支持的取值。",
+        "properties": {
+          "minute": {
+            "anyOf": [
+              {
+                "enum": [
+                  "10m",
+                  "30m"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minute"
+          }
+        },
+        "title": "NewsSchedulerSettingsUpdate",
+        "type": "object"
+      },
+      "NewsSettings": {
+        "description": "新闻数据源的只读视图；searxng 地址属于服务端内部参数，不经 HTTP 暴露。",
+        "properties": {
+          "aliases": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Aliases",
+            "type": "object"
+          },
+          "backoff": {
+            "$ref": "#/components/schemas/NewsBackoffSettings"
+          },
+          "retention_days": {
+            "minimum": 1.0,
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "scheduler": {
+            "$ref": "#/components/schemas/NewsSchedulerSettings"
+          }
+        },
+        "required": [
+          "scheduler",
+          "backoff",
+          "retention_days"
+        ],
+        "title": "NewsSettings",
+        "type": "object"
+      },
+      "NewsSettingsUpdate": {
+        "additionalProperties": false,
+        "description": "新闻分组的可写字段；未提交的子项保持原值，别名表整体替换。",
+        "properties": {
+          "aliases": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aliases"
+          },
+          "backoff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewsBackoffSettingsUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewsSchedulerSettingsUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "NewsSettingsUpdate",
+        "type": "object"
+      },
       "NotificationChannelTestRequest": {
         "additionalProperties": false,
         "description": "测试发送：只针对两个外部通道，浏览器通道不需要（页面自己就能验证）。",
@@ -13639,6 +13835,22 @@
                     "daily": "cboe",
                     "minute": "yahoo"
                   }
+                }
+              },
+              "news": {
+                "aliases": {
+                  "XAAPL-USDT": [
+                    "Apple",
+                    "AAPL"
+                  ]
+                },
+                "backoff": {
+                  "empty_rounds": 3,
+                  "minute": "30m"
+                },
+                "retention_days": 7,
+                "scheduler": {
+                  "minute": "10m"
                 }
               },
               "subscribed_instruments": []
@@ -20670,7 +20882,7 @@
     },
     "/api/system/health": {
       "get": {
-        "description": "数据库、OKX REST、OKX WebSocket、任务队列、K 线覆盖、宏观与美股渠道。",
+        "description": "数据库、OKX REST、OKX WebSocket、任务队列、K 线覆盖、宏观、美股与新闻渠道。",
         "operationId": "get_system_health_api_system_health_get",
         "responses": {
           "200": {

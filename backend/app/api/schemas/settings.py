@@ -232,6 +232,61 @@ class EquitySettingsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+#: 新闻采集周期：正常节奏与退避节奏各一档，靠名称表达间隔，不引入定点时刻语义。
+NewsInterval = Literal["10m", "30m"]
+
+
+class NewsSchedulerSettings(BaseModel):
+    """新闻采集周期：`10m` / `30m`。"""
+
+    minute: str
+
+
+class NewsBackoffSettings(BaseModel):
+    """连续多少轮全空后退避，以及退避后的间隔。"""
+
+    empty_rounds: int = Field(ge=1)
+    minute: str
+
+
+class NewsSettings(BaseModel):
+    """新闻数据源的只读视图；searxng 地址属于服务端内部参数，不经 HTTP 暴露。"""
+
+    scheduler: NewsSchedulerSettings
+    backoff: NewsBackoffSettings
+    #: `news_items` 的保留窗口（天）：抓取时间早于窗口的新闻在每轮采集之后清理。
+    retention_days: int = Field(ge=1)
+    aliases: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class NewsSchedulerSettingsUpdate(BaseModel):
+    """采集周期，只接受实现支持的取值。"""
+
+    minute: NewsInterval | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class NewsBackoffSettingsUpdate(BaseModel):
+    """退避策略：连续落空轮次与退避间隔。"""
+
+    empty_rounds: int | None = Field(default=None, ge=1)
+    minute: NewsInterval | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class NewsSettingsUpdate(BaseModel):
+    """新闻分组的可写字段；未提交的子项保持原值，别名表整体替换。"""
+
+    scheduler: NewsSchedulerSettingsUpdate | None = None
+    backoff: NewsBackoffSettingsUpdate | None = None
+    retention_days: int | None = Field(default=None, ge=1)
+    aliases: dict[str, list[str]] | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class DataSourceSettings(BaseModel):
     """数据源配置与同步状态；状态字段由服务端读取同步任务表填写。"""
 
@@ -240,6 +295,7 @@ class DataSourceSettings(BaseModel):
     failure_count: int = Field(default=0, ge=0)
     macro: MacroSettings
     equity: EquitySettings
+    news: NewsSettings
 
 
 class DataSourceSettingsUpdate(BaseModel):
@@ -248,6 +304,7 @@ class DataSourceSettingsUpdate(BaseModel):
     subscribed_instruments: list[str] | None = None
     macro: MacroSettingsUpdate | None = None
     equity: EquitySettingsUpdate | None = None
+    news: NewsSettingsUpdate | None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -547,6 +604,12 @@ class SettingsResponse(BaseModel):
                             "provider": "yahoo",
                             "symbols": ["SPY", "QQQ"],
                             "scheduler": {"minute": "1m"},
+                        },
+                        "news": {
+                            "scheduler": {"minute": "10m"},
+                            "backoff": {"empty_rounds": 3, "minute": "30m"},
+                            "retention_days": 7,
+                            "aliases": {"XAAPL-USDT": ["Apple", "AAPL"]},
                         },
                     },
                     "notifications": {

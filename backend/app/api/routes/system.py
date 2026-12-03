@@ -40,7 +40,7 @@ system_router = APIRouter(tags=["system"])
 
 @system_router.get("/system/health", response_model=SystemHealthResponse)
 def get_system_health(request: Request) -> SystemHealthResponse:
-    """数据库、OKX REST、OKX WebSocket、任务队列、K 线覆盖、宏观与美股渠道。"""
+    """数据库、OKX REST、OKX WebSocket、任务队列、K 线覆盖、宏观、美股与新闻渠道。"""
 
     hub: Any = getattr(request.app.state, "stream_hub", None)
     ws_status = hub.status_snapshot() if hub is not None else None
@@ -49,10 +49,12 @@ def get_system_health(request: Request) -> SystemHealthResponse:
     scheduler: Any = getattr(request.app.state, "market_data_scheduler", None)
     macro_status = scheduler.status_snapshot() if scheduler is not None else None
     equity_status = scheduler.equity_status_snapshot() if scheduler is not None else None
+    news_status = scheduler.news_status_snapshot() if scheduler is not None else None
     health = system_health(
         ws_status=ws_status,
         macro_status=macro_status,
         equity_status=equity_status,
+        news_status=news_status,
     )
     return SystemHealthResponse(
         status=health.status,

@@ -187,11 +187,15 @@ def test_scheduler_plans_next_before_first_tick() -> None:
     try:
         scheduler.start()
         status = scheduler.status_snapshot()
+        news = scheduler.news_status_snapshot()
     finally:
         scheduler.shutdown()
 
     assert status["last_run_at"] is None
     assert status["next_run_at"] is not None
+    # 新闻渠道同样先登记计划：启动瞬间不打上游，首次 tick 也不该立刻跑一轮。
+    assert news["last_run_at"] is None
+    assert news["next_run_at"] is not None
 
 
 def test_equity_tick_records_its_own_status(monkeypatch: pytest.MonkeyPatch) -> None:

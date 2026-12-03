@@ -1,7 +1,7 @@
-"""市场数据的进程内定时调度器：本域**唯一**的定时来源（宏观 + 美股）。
+"""市场数据的进程内定时调度器：本域**唯一**的定时来源（宏观 + 美股 + 新闻）。
 
 一个 tick 周期（`settings.data_sources.macro.scheduler.minute` 与
-`settings.data_sources.equity.scheduler.minute`，支持 `1m` / `5m`）依次做三件事：
+`settings.data_sources.equity.scheduler.minute`，支持 `1m` / `5m`）依次做四件事：
 
 1. **宏观**：分钟级序列每次都拉；日线结算序列按「上一个已结算美股交易日」判重，
    该日已有观测就跳过，不发上游请求。
@@ -10,9 +10,12 @@
 3. **OKX K 线**：有持仓与自选的标的哪个周期过期了，就交给已有的按需同步队列补一次
    （见 `app/jobs/candle_refresh.py`）。OKX 的 K 线原本只在用户点开标的时同步，持仓
    卡片因此会读到几天前的收盘价；这一轮把它补上，且不新增定时器。
+4. **新闻**：每个 tick 都问一次「现在该跑了吗」，节奏（默认 10 分钟，连续落空后退避到
+   30 分钟）由 `app/news` 的运行时决定（见 `app/news/service.py`）。新闻渠道同样没有
+   自己的定时器，采集挂在同一个 tick 上。
 
-两个域各自记自己的状态：一个域的配置写坏或上游挂掉，不能让另一个域也停摆，因此
-`_tick` 分别兜住异常，健康组件也分别读两份快照。
+三个域各自记自己的状态：一个域的配置写坏或上游挂掉，不能让另一个域也停摆，因此
+`_tick` 分别兜住异常，健康组件也分别读各自的快照。
 
 调度只决定「什么时候跑」；抓取、加锁、退避与落库都在各域的 `sync` 里。调度器持有
 最近一次 tick 的时间与耗时，健康组件通过 `app.state` 读到它。
@@ -46,6 +49,11 @@ from app.events import emit_alert
 from app.jobs.candle_refresh import run_candle_refresh
 from app.jobs.on_demand import OnDemandSyncScheduler
 from app.macro import GRANULARITY_DAILY, SyncResult, resolve_config, runtime, sync
+from app.news import NewsRoundResult
+from app.news import news_status as news_runtime_status
+from app.news import resolve_config as resolve_news_config
+from app.news import runtime as news_runtime
+from app.news import sync as news_sync
 from app.settings import load_settings
 
 __all__ = ["MarketDataScheduler", "start_market_data_scheduler"]
@@ -106,6 +114,9 @@ class MarketDataScheduler:
         equity_runtime().plan_next(
             moment + timedelta(seconds=_equity_interval_seconds(FALLBACK_INTERVAL_SECONDS))
         )
+        news_runtime().plan_next(
+            moment + timedelta(seconds=_news_interval_seconds(FALLBACK_INTERVAL_SECONDS))
+        )
 
     def join(self, timeout: float = STOP_TIMEOUT_SECONDS) -> None:
         thread = self._thread
@@ -125,6 +136,11 @@ class MarketDataScheduler:
         """健康组件读的美股快照：最近运行、下次计划、耗时与最近一次错误。"""
 
         return equity_runtime().status()
+
+    def news_status_snapshot(self) -> dict[str, Any]:
+        """健康组件读的新闻快照：最近一轮做了什么、下次计划、连空几轮与最近一次错误。"""
+
+        return news_runtime_status()
 
     def run_once(self, *, now: datetime | None = None) -> tuple[SyncResult, ...]:
         """执行一个宏观 tick；测试直接调用它，不依赖线程与等待。"""
@@ -172,6 +188,16 @@ class MarketDataScheduler:
             ", ".join(f"{item.provider}/{item.bar}={item.status}" for item in results),
         )
         return results
+
+    def run_news_once(self, *, now: datetime | None = None) -> NewsRoundResult | None:
+        """执行一个新闻 tick；还未到计划时刻或上一轮仍在运行时返回 `None`。
+
+        采集节奏（默认 10 分钟，连续落空后退避到 30 分钟）由 `app/news` 的运行时决定，
+        调度器只按 1 分钟的 tick 来问「现在该跑了吗」——不新增定时器，也不把节奏写死在
+        这里两份。
+        """
+
+        return news_sync(respect_schedule=True, clock=_FixedClock(now) if now else self._clock)
 
     def run_market_alert_scan(self) -> None:
         """收盘数据落地后评估大盘与组合异动；失败只记日志，不拖累调度线程。
@@ -229,6 +255,10 @@ class MarketDataScheduler:
             run_candle_refresh(self._on_demand_sync, clock=self._clock)
         except Exception:
             logger.exception("OKX K 线刷新 tick 失败")
+        try:
+            self.run_news_once()
+        except Exception:
+            logger.exception("新闻采集 tick 失败")
         if _settled(macro_results, equity_results):
             self.run_market_alert_scan()
         # 自选异动规则按「最新一根已收盘 K 线」判定，周期最短 5 分钟，因此每个 tick
@@ -258,6 +288,20 @@ def _interval_seconds(fallback: int) -> int:
         return resolve_config(load_settings().data_sources).interval_seconds
     except Exception:
         logger.exception("宏观调度周期读取失败, 本轮按 %d 秒等待", fallback)
+        return fallback
+
+
+def _news_interval_seconds(fallback: int) -> int:
+    """当前配置的新闻 tick 周期；配置读不出来时按 `fallback` 等。
+
+    新闻的正常节奏是 10 分钟（退避时 30 分钟），与宏观/美股的 1 分钟不同：启动时按
+    正常节奏登记下次计划，首次 tick 因此不会在启动瞬间打上游。
+    """
+
+    try:
+        return resolve_news_config(load_settings().data_sources).interval_seconds
+    except Exception:
+        logger.exception("新闻调度周期读取失败, 本轮按 %d 秒等待", fallback)
         return fallback
 
 

@@ -108,6 +108,9 @@ DEFAULT_DISPLAY: dict[str, Any] = {
     "price_precision": 2,
     "home_layout": "cockpit",
     "homepage_pinned": [],
+    # 详情页图表的指标参数：按指标名分组，缺项按指标注册表的默认值算。
+    # `_merged` 只保留声明过的键，这里漏了就会被写库时静默丢掉。
+    "indicator_params": {},
 }
 DEFAULT_RISK_DEFAULTS: dict[str, Any] = {
     "default_leverage": "3",

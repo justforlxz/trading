@@ -19,15 +19,17 @@ from app.instrument.service import (
     resolve_instrument,
     sync_instruments,
 )
-from app.instrument.valuation import notional_value
+from app.instrument.valuation import CostLeg, base_quantity, notional_value, weighted_cost
 
 __all__ = [
     "DEFAULT_QUOTE_CURRENCY",
+    "CostLeg",
     "Instrument",
     "InstrumentPair",
     "SyncReport",
     "TradableRef",
     "TradingRules",
+    "base_quantity",
     "display_symbol",
     "get_instrument",
     "get_instrument_pair",
@@ -42,4 +44,5 @@ __all__ = [
     "sync_instruments",
     "trading_categories",
     "trading_rules",
+    "weighted_cost",
 ]

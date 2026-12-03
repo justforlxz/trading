@@ -61,6 +61,7 @@ from app.events import (
     record_delivery,
     resolve_subscriptions,
 )
+from app.indicators import list_definitions, validate_params
 from app.jobs import OKX_PROVIDER
 from app.macro import validate_series_override
 from app.market import sync_summary
@@ -151,11 +152,12 @@ def get_notification_deliveries(
 
 
 def _display(payload: SettingsUpdateRequest) -> dict[str, Any] | None:
-    """显示分组的部分更新：先校验置顶清单，再合并到库中的整组显示偏好。
+    """显示分组的部分更新：先校验置顶清单与指标参数，再合并到库中的整组显示偏好。
 
     置顶清单是唯一需要跨域校验的显示项——元素必须在自选里，所以校验读一次自选。
+    指标参数按指标注册表校验（名字、类型与区间），注册表是那份真源。
     其余显示项按提交值覆盖、未提交的保持原值：部分更新不应把颜色方案、默认周期
-    之类的已存值重置成默认值。
+    之类的已存值重置成默认值。指标参数按指标名逐项合并，只改一个指标不会清掉别的。
     """
 
     group = payload.display
@@ -164,7 +166,27 @@ def _display(payload: SettingsUpdateRequest) -> dict[str, Any] | None:
     values = group.model_dump(exclude_none=True, mode="json")
     if "homepage_pinned" in values:
         values["homepage_pinned"] = _pinned_for_save(values["homepage_pinned"])
-    return {**load_settings().display, **values}
+    stored = load_settings().display
+    if "indicator_params" in values:
+        values["indicator_params"] = {
+            **stored.get("indicator_params", {}),
+            **_validated_indicator_params(values["indicator_params"]),
+        }
+    return {**stored, **values}
+
+
+def _validated_indicator_params(raw: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """按指标注册表校验图表参数，返回补全默认值后的参数表。
+
+    未登记的指标名按请求不合法处理：存进去之后每次画图都会 422，页面再也画不出副图。
+    参数名、类型与取值区间交给 `app.indicators` 校验，这里不另写一份取值范围。
+    """
+
+    known = {row.name for row in list_definitions()}
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        raise ValidationError(f"未登记的指标: {', '.join(unknown)}")
+    return {name: dict(validate_params(name, params)) for name, params in raw.items()}
 
 
 def _pinned_for_save(value: object) -> list[str]:

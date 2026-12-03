@@ -52,12 +52,14 @@ from app.core import (
 from app.db import session_scope
 from app.exchange import ExchangeError, OkxClient, OkxMarketData, create_trade_port
 from app.instrument import (
+    CostLeg,
     Instrument,
     display_symbol,
     get_instrument,
     get_instruments,
     notional_value,
     trading_rules,
+    weighted_cost,
 )
 from app.market import latest_candles_by_source, stale_days
 from app.positions.curves import CurvePoint, upl_curves
@@ -771,6 +773,44 @@ def position_cards(
         tuple(cards),
         hidden_dust_count=len(rows) - len(cards),
     )
+
+
+def merged_cost(display: str) -> Decimal | None:
+    """一个产品级标的所有在仓形态合并后的加权成本价；没有持仓返回 `None`。
+
+    现货与永续是同一标的的两种形态（`XAAPL-USDT` 与 `AAPL-USDT-SWAP`），价格同向变动、
+    风险同源，敞口按 `display_symbol` 合并计入同一个标的（与 `app.risk` 的集中度口径
+    一致）。这条成本线也按同一口径合并：现货数量与永续张数先折成基础币数量再加权，
+    否则「买入 2 股现货 + 做多 1 张合约」会被算成两条互不相干的成本。
+
+    手动持仓一并计入：它同样是该标的的实际持有，漏掉会把成本线画到只反映交易所仓位
+    的价位上。任一腿算不出成本时整体返回 `None`——一部分未知的平均值会把线画错位。
+    """
+
+    with session_scope() as session:
+        latest = _latest_account_row(session)
+        rows = [] if latest is None else _merged_positions(session, latest)
+    instruments = get_instruments(row.inst_id for row in rows)
+    legs: list[CostLeg] = []
+    for row in rows:
+        instrument = instruments.get(row.inst_id)
+        if instrument is None or display_symbol(instrument) != display:
+            continue
+        rules = trading_rules(instrument.inst_type)
+        legs.append(
+            CostLeg(
+                size=row.size,
+                avg_px=row.avg_px,
+                qty_unit=rules.qty_unit,
+                ct_val=instrument.ct_val,
+                ct_mult=instrument.ct_mult,
+            )
+        )
+    for manual in list_open_manual_positions():
+        if manual.display_symbol != display:
+            continue
+        legs.append(CostLeg(size=manual.quantity, avg_px=manual.avg_cost))
+    return weighted_cost(legs)
 
 
 def instrument_order_history(

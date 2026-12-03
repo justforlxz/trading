@@ -36,6 +36,13 @@
     "default_bar": "1d",
     "home_layout": "cockpit",
     "homepage_pinned": [],
+    "indicator_params": {
+      "macd": {
+        "fast": 12,
+        "signal": 9,
+        "slow": 26
+      }
+    },
     "price_precision": 2
   },
   "execution": {

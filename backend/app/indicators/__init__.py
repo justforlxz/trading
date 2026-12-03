@@ -10,7 +10,7 @@
 """
 
 import app.indicators.indicators  # noqa: F401  # 导入即登记内置指标
-from app.indicators.registry import compute, definition, list_definitions
+from app.indicators.registry import compute, definition, list_definitions, validate_params
 from app.indicators.types import IndicatorDefinition, Param, ParamValue, Point, Series
 
 __all__ = [
@@ -22,4 +22,5 @@ __all__ = [
     "compute",
     "definition",
     "list_definitions",
+    "validate_params",
 ]

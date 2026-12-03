@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from app.alerts import ALERT_TYPES
-from app.api.schemas.common import Bar, DecimalString, UtcDatetime
+from app.api.schemas.common import Bar, DecimalString, ParamValue, UtcDatetime
 from app.events import DEFAULT_SUBSCRIPTIONS
 
 __all__ = [
@@ -36,6 +36,7 @@ __all__ = [
     "EquitySettingsUpdate",
     "ExchangeSettingsUpdate",
     "ExecutionSettings",
+    "IndicatorParamsUpdate",
     "NotificationChannelTestRequest",
     "NotificationChannelTestResponse",
     "NotificationSettings",
@@ -67,6 +68,13 @@ HomepagePinned = Annotated[
 ]
 
 
+#: 图表指标参数的可写形状：`{"macd": {"fast": 6, "slow": 13, "signal": 5}}`。
+#:
+#: 指标名与参数名的合法性、取值的类型与区间由路由层交给 `app.indicators` 校验
+#: （注册表是唯一真源），这里只声明形状。
+IndicatorParamsUpdate = dict[str, dict[str, ParamValue]]
+
+
 class DisplaySettings(BaseModel):
     """显示偏好；前端可缓存，后端持久化。"""
 
@@ -78,6 +86,9 @@ class DisplaySettings(BaseModel):
     home_layout: str = Field(default="cockpit", min_length=1, max_length=32)
     #: 首页「关注列表」卡片置顶的标的，按选择顺序，最多 5 个；空表示卡片显示空状态。
     homepage_pinned: list[str] = Field(default_factory=list)
+    #: 详情页图表的指标参数，按指标名分组（例如 `{"macd": {"fast": 12}}`）。
+    #: 只存用户改过的项，缺项按指标注册表的默认值算；取值区间由注册表校验。
+    indicator_params: dict[str, dict[str, ParamValue]] = Field(default_factory=dict)
 
 
 class DisplaySettingsUpdate(BaseModel):
@@ -94,6 +105,8 @@ class DisplaySettingsUpdate(BaseModel):
     price_precision: int | None = Field(default=None, ge=0, le=8)
     home_layout: str | None = Field(default=None, min_length=1, max_length=32)
     homepage_pinned: HomepagePinned | None = None
+    #: 提交哪个指标就整体替换那个指标的参数；未提交的指标保持库中原值。
+    indicator_params: IndicatorParamsUpdate | None = None
 
 
 class RiskDefaults(BaseModel):
@@ -501,6 +514,7 @@ class SettingsResponse(BaseModel):
                         "price_precision": 2,
                         "home_layout": "cockpit",
                         "homepage_pinned": [],
+                        "indicator_params": {"macd": {"fast": 12, "slow": 26, "signal": 9}},
                     },
                     "risk_defaults": {
                         "default_leverage": "3",

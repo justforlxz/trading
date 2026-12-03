@@ -49,9 +49,16 @@ from app.api.schemas import (
 )
 from app.api.schemas import Candle as CandlePayload
 from app.api.schemas.common import Bar, DataSource, InstType
-from app.instrument import Instrument, get_instrument_pair, list_instruments, list_tradable
+from app.instrument import (
+    Instrument,
+    display_symbol,
+    get_instrument_pair,
+    list_instruments,
+    list_tradable,
+)
 from app.jobs import DEFAULT_DAYS_BY_BAR
 from app.market import data_range, integrity, load_candles
+from app.positions import merged_cost
 
 __all__ = ["instruments_router"]
 
@@ -199,6 +206,8 @@ def _analysis_payload(result: Analysis) -> InstrumentAnalysisResponse:
             mark=_price(result.quote.mark),
             index=_price(result.quote.index),
         ),
+        # 成本价按产品级名合并：现货与永续是同一标的的两种形态，图上只画一条线。
+        position_cost_px=_decimal_or_none(merged_cost(display_symbol(result.instrument))),
         candles=_analysis_candles(result.candles),
         indicators=AnalysisIndicators(
             trend=TrendIndicators(

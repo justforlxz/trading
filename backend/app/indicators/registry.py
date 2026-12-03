@@ -87,15 +87,29 @@ def _resolve_params(
     }
 
 
+def validate_params(
+    name: str, params: Mapping[str, ParamValue] | None = None
+) -> dict[str, ParamValue]:
+    """按声明解析参数（补默认值、校验类型与区间），不计算序列。
+
+    保存「用户选的指标参数」这类只校验不计算的地方走这里，与真正的计算共用同一份
+    声明与同一套校验，不另写一份取值范围。
+    """
+
+    entry = _entry(name)
+    resolved = _resolve_params(entry.definition, params)
+    if entry.check is not None:
+        entry.check(resolved)
+    return resolved
+
+
 def compute(
     name: str, bars: Sequence[Bar], params: Mapping[str, ParamValue] | None = None
 ) -> Series:
     """按名字算指标；K 线不足最小长度时返回空 `points`，不抛异常。"""
 
     entry = _entry(name)
-    resolved = _resolve_params(entry.definition, params)
-    if entry.check is not None:
-        entry.check(resolved)
+    resolved = validate_params(name, params)
     if len(bars) < entry.warmup(resolved):
         return Series(name=entry.definition.name, params=resolved, points=())
     return entry.compute(bars, resolved)

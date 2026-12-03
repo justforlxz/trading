@@ -213,6 +213,7 @@ _EXAMPLE_ANALYSIS = {
         "mark": None,
         "index": None,
     },
+    "position_cost_px": "224.10",
     "candles": {
         "data_source": "okx_spot",
         "available_from": "2023-05-01T16:00:00Z",
@@ -341,6 +342,9 @@ class InstrumentAnalysisResponse(BaseModel):
     candles: AnalysisCandles
     indicators: AnalysisIndicators
     levels: AnalysisLevels
+    #: 该标的有持仓时的加权成本价，现货与永续（含手动持仓）按基础币数量合并。
+    #: 没有持仓或任一持仓算不出成本时为 `null`，图表不画成本线，也不拿 0 占位。
+    position_cost_px: DecimalString | None = None
     correlations: list[CorrelationReading]
     linked_strategies: list[LinkedBacktest]
     coverage: list[AnalysisCoverage]

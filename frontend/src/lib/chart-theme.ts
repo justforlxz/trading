@@ -27,6 +27,10 @@ export const SERIES_COLORS = {
   down: "#f43f5e",
   ma20: "#0ea5e9",
   ma60: "#f59e0b",
+  /** RSI 曲线与布林带：与涨跌、两条均线都不撞色。 */
+  pane: "#8b5cf6",
+  /** 持仓成本线：与最新价（前景色）、20 日高低（均线色）都区分得开。 */
+  cost: "#14b8a6",
 } as const;
 
 export type ChartPalette = {
@@ -46,6 +50,19 @@ export type ChartPalette = {
   lastPrice: string;
   high20: string;
   low20: string;
+  /** 副图（RSI）曲线。 */
+  paneLine: string;
+  /** MACD 的 DIF / DEA 与柱：共用均线色与涨跌色，副图与主图同一套语义。 */
+  macd: string;
+  macdSignal: string;
+  /** 布林带的上/中/下轨。 */
+  bollingerUpper: string;
+  bollingerMiddle: string;
+  bollingerLower: string;
+  /** 副图里的参考线（RSI 的 30 / 70）：跟着主题前景色走，暗色下也看得见。 */
+  reference: string;
+  /** 主图上的持仓成本线。 */
+  cost: string;
 };
 
 const FALLBACK_COLOR = "#888888";
@@ -134,6 +151,14 @@ export function chartPalette(tokens: ChartTokens): ChartPalette {
     lastPrice,
     high20: SERIES_COLORS.ma60,
     low20: SERIES_COLORS.ma20,
+    paneLine: SERIES_COLORS.pane,
+    macd: SERIES_COLORS.ma20,
+    macdSignal: SERIES_COLORS.ma60,
+    bollingerUpper: withAlpha(SERIES_COLORS.pane, 0.55),
+    bollingerMiddle: SERIES_COLORS.pane,
+    bollingerLower: withAlpha(SERIES_COLORS.pane, 0.55),
+    reference: withAlpha(text, 0.45),
+    cost: SERIES_COLORS.cost,
   };
 }
 

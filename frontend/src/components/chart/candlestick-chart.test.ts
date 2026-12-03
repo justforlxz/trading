@@ -13,6 +13,25 @@ vi.mock("../../lib/theme", () => ({
 /** 打开一个尚未同步的标的，或切到尚未同步的周期时，页面传进来的就是这一份。 */
 const EMPTY_INPUT = { candles: [], overlays: [], gaps: [], markers: [] };
 
+/** 一根已收盘的日线：副图开关只在有 K 线时才渲染。 */
+const ONE_CANDLE = {
+  candles: [
+    {
+      open_time: "2026-11-12T16:00:00Z",
+      open: "229.80",
+      high: "232.10",
+      low: "229.44",
+      close: "231.42",
+      volume: "1520.335",
+      is_closed: true,
+      data_source: "okx_spot" as const,
+    },
+  ],
+  overlays: [],
+  gaps: [],
+  markers: [],
+};
+
 const PERIODS = createElement(
   "div",
   { role: "group", "aria-label": "周期" },
@@ -53,5 +72,31 @@ describe("CandlestickChart 空数据状态", () => {
 
     expect(html).toContain("尚未同步");
     expect(html).not.toContain("│");
+  });
+});
+
+describe("CandlestickChart 副图开关", () => {
+  it("不传指标数据时不出现副图，也不出现副图开关", () => {
+    // 回测页只画 K 线：多出两块空副图还会把主图的时间轴挪下去。
+    const html = renderToStaticMarkup(createElement(CandlestickChart, { data: ONE_CANDLE }));
+
+    expect(html).not.toContain("indicator-pane-");
+    expect(html).not.toContain('aria-label="副图"');
+    expect(html).toContain("height:380px");
+    expect(html).not.toContain("height:608px");
+  });
+
+  it("传了指标数据时副图与折叠开关都在，整块高度为副图留出位置", () => {
+    const html = renderToStaticMarkup(
+      createElement(CandlestickChart, {
+        data: ONE_CANDLE,
+        indicators: { series: [], titles: {} },
+      }),
+    );
+
+    expect(html).toContain("indicator-pane-macd");
+    expect(html).toContain("indicator-pane-rsi");
+    expect(html).toContain('aria-label="副图"');
+    expect(html).toContain("height:608px");
   });
 });

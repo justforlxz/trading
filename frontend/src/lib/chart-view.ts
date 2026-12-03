@@ -81,14 +81,24 @@ export type GapSpan = {
 
 export type GapBand = { key: string; left: number; width: number; missing: number };
 
-/** 详情页参考位的原值：全部来自 `/api/instruments/{id}/analysis`。 */
+/**
+ * 详情页参考位的原值：全部来自 `/api/instruments/{id}/analysis`。
+ *
+ * `cost` 是持仓成本价（`position_cost_px`，现货与永续合并后的一条），没有持仓时为空。
+ */
 export type ReferenceValues = {
+  cost?: string | null;
   last?: string | null;
   high20?: string | null;
   low20?: string | null;
 };
 
-export type ReferenceColors = { last: string; high20: string; low20: string };
+export type ReferenceColors = {
+  cost: string;
+  last: string;
+  high20: string;
+  low20: string;
+};
 
 /** 一条参考线的显示规格；价格原样来自后端，缺值或非数字时不画。 */
 export type ReferenceLineSpec = {
@@ -104,13 +114,15 @@ const REFERENCE_TITLES: Array<{
   title: string;
   style: ReferenceLineSpec["style"];
 }> = [
+  // 成本线画在最前面：它是最粗的一条水平位，被别的线盖住会看不出来。
+  { key: "cost", title: "成本", style: "dashed" },
   { key: "last", title: "最新", style: "dashed" },
   { key: "high20", title: "20日高", style: "dotted" },
   { key: "low20", title: "20日低", style: "dotted" },
 ];
 
 /**
- * 参考线：最新价（虚线）、最近 20 日高与低（点线）。
+ * 参考线：持仓成本（虚线）、最新价（虚线）、最近 20 日高与低（点线）。
  *
  * 价格不做任何换算与派生，缺值的那条线直接不画。
  */

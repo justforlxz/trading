@@ -368,7 +368,7 @@ describe("chartTimestamp 与日线的配合", () => {
 
 
 describe("referenceLines", () => {
-  const colors = { last: "#121216", high20: "#f59e0b", low20: "#0ea5e9" };
+  const colors = { cost: "#14b8a6", last: "#121216", high20: "#f59e0b", low20: "#0ea5e9" };
   /** `/api/instruments/ASTS-USDT-SWAP/analysis` 的实测值。 */
   const asts = { last: "29.16", high20: "37.12", low20: "22.35" };
 

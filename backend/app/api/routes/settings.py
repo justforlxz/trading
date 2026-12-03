@@ -35,6 +35,9 @@ from app.api.schemas import (
     MacroSchedulerSettings,
     MacroSeriesSettings,
     MacroSettings,
+    NewsBackoffSettings,
+    NewsSchedulerSettings,
+    NewsSettings,
     NotificationChannelTestRequest,
     NotificationChannelTestResponse,
     NotificationSettings,
@@ -422,6 +425,40 @@ def _macro_settings(record: SettingsRecord) -> MacroSettings:
     )
 
 
+def _news_settings(record: SettingsRecord) -> NewsSettings:
+    """新闻分组 → 契约模型；searxng 地址留在服务端，不经 HTTP 暴露。"""
+
+    news = record.data_sources.get("news")
+    news = news if isinstance(news, dict) else {}
+    scheduler = news.get("scheduler")
+    backoff = news.get("backoff")
+    backoff = backoff if isinstance(backoff, dict) else {}
+    aliases = news.get("aliases")
+    interval = scheduler.get("minute") if isinstance(scheduler, dict) else None
+    backoff_interval = backoff.get("minute")
+    empty_rounds = backoff.get("empty_rounds")
+    retention_days = news.get("retention_days")
+    return NewsSettings(
+        scheduler=NewsSchedulerSettings(minute=interval if isinstance(interval, str) else "10m"),
+        backoff=NewsBackoffSettings(
+            empty_rounds=empty_rounds
+            if isinstance(empty_rounds, int) and not isinstance(empty_rounds, bool)
+            else 3,
+            minute=backoff_interval if isinstance(backoff_interval, str) else "30m",
+        ),
+        retention_days=retention_days
+        if isinstance(retention_days, int) and not isinstance(retention_days, bool)
+        else 7,
+        aliases={
+            inst_id: [item for item in texts if isinstance(item, str)]
+            for inst_id, texts in aliases.items()
+            if isinstance(inst_id, str) and isinstance(texts, list)
+        }
+        if isinstance(aliases, dict)
+        else {},
+    )
+
+
 def _delivery(row: NotificationDeliveryRow) -> DeliveryItem:
     return DeliveryItem(
         id=row.id,
@@ -445,6 +482,7 @@ def _response(record: SettingsRecord) -> SettingsResponse:
             failure_count=failure_count,
             macro=_macro_settings(record),
             equity=_equity_settings(record),
+            news=_news_settings(record),
         ),
         notifications=_notification_settings(record),
         secrets=SecretSettings(

@@ -1,7 +1,7 @@
 """系统健康：真实检查、失败降级与已删除的外部 Provider 组件不再出现。
 
-`macro` 与 `equity` 两组件的状态由装配层从调度器读来；没有调度器时如实报未配置，
-本文件只断言组件的存在与降级口径。
+`macro`、`equity` 与 `news` 三个组件的状态由装配层从调度器读来；没有调度器时如实报
+未配置，本文件只断言组件的存在与降级口径。
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ def test_health_reports_every_component(client: TestClient) -> None:
         "candle_coverage",
         "macro",
         "equity",
+        "news",
     ]
     assert "external_provider" not in names
     database = _components(body)["database"]
@@ -230,6 +231,120 @@ def test_health_marks_a_private_connection_that_worked_before_as_stale() -> None
     assert ws.detail == "okx / public_ws；private_ws 已断开"
     assert ws.error is not None
     assert "上游正常关闭连接" in ws.error
+
+
+def _news_component(status: dict | None) -> ComponentHealth:
+    health = system_health(
+        macro_status=None,
+        equity_status=None,
+        news_status=status,
+        clock=_FixedClock(datetime(2026, 12, 3, 16, 30, tzinfo=UTC)),
+    )
+    return {item.name: item for item in health.components}["news"]
+
+
+def test_news_component_reports_ok_inside_the_freshness_window() -> None:
+    component = _news_component(
+        {
+            "last_success_at": "2026-12-03T16:20:00Z",
+            "last_run_at": "2026-12-03T16:20:00Z",
+            "next_run_at": "2026-12-03T16:30:00Z",
+            "duration_ms": 1200,
+            "interval_seconds": 600,
+            "consecutive_empty_rounds": 0,
+            "last_error": None,
+            "degraded": False,
+        }
+    )
+
+    assert component.status == "ok"
+    assert "耗时 1200ms" in (component.detail or "")
+    assert "间隔 600s" in (component.detail or "")
+
+
+def test_news_component_detail_shows_the_pruned_count() -> None:
+    """保留窗口的清理结果写在 detail 里，排障时不用去翻日志。"""
+
+    component = _news_component(
+        {
+            "last_success_at": "2026-12-03T16:20:00Z",
+            "last_run_at": "2026-12-03T16:20:00Z",
+            "next_run_at": "2026-12-03T16:30:00Z",
+            "duration_ms": 1200,
+            "interval_seconds": 600,
+            "consecutive_empty_rounds": 0,
+            "last_error": None,
+            "degraded": False,
+            "last_round": {"status": "synced", "pruned": 634},
+        }
+    )
+
+    assert component.status == "ok"
+    assert "清理过期 634 条" in (component.detail or "")
+
+
+def test_news_component_detail_omits_a_zero_prune_count() -> None:
+    component = _news_component(
+        {
+            "last_success_at": "2026-12-03T16:20:00Z",
+            "last_error": None,
+            "degraded": False,
+            "last_round": {"status": "synced", "pruned": 0},
+        }
+    )
+
+    assert "清理过期" not in (component.detail or "")
+
+
+def test_news_component_reports_error_when_collection_failed() -> None:
+    """引擎全挂时结果为空；只有这里如实报错才能让人发现新闻已经断了。"""
+
+    component = _news_component(
+        {
+            "last_success_at": "2026-12-03T15:00:00Z",
+            "last_error": "searxng 查询 'AAPL' 请求失败: connection refused",
+            "degraded": False,
+        }
+    )
+
+    assert component.status == "error"
+    assert "connection refused" in (component.error or "")
+
+
+def test_news_component_reports_error_and_backoff_after_empty_rounds() -> None:
+    component = _news_component(
+        {
+            "last_success_at": "2026-12-03T16:00:00Z",
+            "last_error": None,
+            "degraded": True,
+            "consecutive_empty_rounds": 3,
+            "interval_seconds": 1800,
+        }
+    )
+
+    assert component.status == "error"
+    assert "连续落空 3 轮" in (component.detail or "")
+    assert "间隔 1800s" in (component.detail or "")
+
+
+def test_news_component_reports_stale_after_an_hour() -> None:
+    component = _news_component(
+        {
+            "last_success_at": "2026-12-03T14:00:00Z",
+            "last_error": None,
+            "degraded": False,
+        }
+    )
+
+    assert component.status == "stale"
+    assert "1 小时" in (component.detail or "")
+
+
+def test_news_component_is_unconfigured_without_a_scheduler() -> None:
+    component = _news_component(None)
+
+    assert component.status == "unconfigured"
+    assert component.last_success_at is None
 
 
 def _equity_component(status: dict | None) -> ComponentHealth:

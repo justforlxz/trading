@@ -69,6 +69,10 @@ class Settings(BaseSettings):
         "https://query1.finance.yahoo.com/v8/finance/chart/%5EVIX?interval=1m&range=1d"
     )
 
+    # 新闻数据源（自建 searxng）的地址。与宏观、美股同一约定：字面量 URL 只在
+    # 本文件里，抓取实现从配置读。searxng 是自建实例，换域名时改环境变量即可。
+    news_searxng_url: str = "https://searxng.mkacg.com"
+
     # 美股行情源的上游地址模板：`{symbol}` 由 provider 替换成标的名（`SPY`）。
     # 与宏观、OKX 同一约定——地址只从配置读，provider 实现里不写 URL。
     # 需要 API key 的供应商（Alpha Vantage / Finnhub / Polygon）同样只从这里读密钥，

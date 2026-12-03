@@ -85,6 +85,12 @@ def test_get_returns_v6_defaults_and_hides_internal_groups(client: TestClient) -
             "symbols": ["SPY", "QQQ"],
             "scheduler": {"minute": "1m"},
         },
+        "news": {
+            "scheduler": {"minute": "10m"},
+            "backoff": {"empty_rounds": 3, "minute": "30m"},
+            "retention_days": 7,
+            "aliases": {},
+        },
     }
     assert body["notifications"] == {
         **DEFAULT_NOTIFICATIONS,
@@ -745,6 +751,51 @@ def test_equity_symbols_reject_whitespace(client: TestClient) -> None:
 
     assert response.status_code == 400
     assert "空白" in response.json()["detail"]
+
+
+def test_news_group_persists_and_reads_back(client: TestClient) -> None:
+    """新闻分组（地址、周期、退避、别名）经 HTTP 可写可读，未提交的子项保持原值。"""
+
+    response = client.patch(
+        "/api/settings",
+        json={
+            "data_sources": {
+                "news": {
+                    "backoff": {"empty_rounds": 5},
+                    "retention_days": 30,
+                    "aliases": {"XAAPL-USDT": ["Apple", "AAPL"]},
+                }
+            }
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    news = response.json()["data_sources"]["news"]
+    assert news["backoff"] == {"empty_rounds": 5, "minute": "30m"}
+    assert news["retention_days"] == 30
+    # 未提交的调度周期保持原值，不被顺手覆盖成空。
+    assert news["scheduler"] == {"minute": "10m"}
+    assert news["aliases"] == {"XAAPL-USDT": ["Apple", "AAPL"]}
+
+    again = client.get("/api/settings").json()["data_sources"]["news"]
+    assert again == news
+
+
+@pytest.mark.parametrize(
+    "data_sources",
+    [
+        {"news": {"scheduler": {"minute": "1m"}}},
+        {"news": {"backoff": {"minute": "1h"}}},
+        {"news": {"backoff": {"empty_rounds": 0}}},
+        {"news": {"retention_days": 0}},
+    ],
+)
+def test_news_interval_and_backoff_are_restricted(client: TestClient, data_sources: dict) -> None:
+    """写侧当场 422：周期写错却保存成功，要等下一轮采集才炸。"""
+
+    response = client.patch("/api/settings", json={"data_sources": data_sources})
+
+    assert response.status_code == 422
 
 
 def test_chart_indicator_params_persist_and_fill_defaults(client: TestClient) -> None:

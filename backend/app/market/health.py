@@ -41,6 +41,7 @@ COMPONENT_NAMES: tuple[str, ...] = (
     "candle_coverage",
     "macro",
     "equity",
+    "news",
 )
 OKX_PROVIDER = "okx"
 CANDLE_STALE_AFTER = timedelta(days=3)
@@ -48,6 +49,9 @@ CANDLE_STALE_AFTER = timedelta(days=3)
 MACRO_STALE_AFTER = timedelta(hours=1)
 #: 美股渠道与宏观同一节奏（`1m` / `5m` 一跳）；阈值同样取一小时。
 EQUITY_STALE_AFTER = timedelta(hours=1)
+#: 新闻渠道的正常节奏是 10 分钟；连续落空会退避到 30 分钟。阈值取一小时，
+#: 落在退避节奏里的一轮不会被误判成停摆。
+NEWS_STALE_AFTER = timedelta(hours=1)
 
 
 def _window_label(window: timedelta) -> str:
@@ -419,6 +423,86 @@ def _equity(now: datetime, status: Mapping[str, Any] | None) -> ComponentHealth:
     )
 
 
+def _news(now: datetime, status: Mapping[str, Any] | None) -> ComponentHealth:
+    """新闻渠道的最近状态；状态由 `app/jobs/market_data.py` 挂在 `app.state` 上。
+
+    只读它已经记下的事实，不在这里探测上游。**采集失败必须显示成 error**：searxng 的
+    引擎全挂时结果是空的，与「今天没新闻」看起来一样，只有这里如实报错才能让人发现
+    新闻已经断了。
+    """
+
+    if not status:
+        return ComponentHealth(
+            name="news",
+            status="unconfigured",
+            last_success_at=None,
+            error=None,
+            detail="新闻采集尚未运行",
+        )
+    last_success = _parse_iso(status.get("last_success_at"))
+    error = status.get("last_error")
+    error_text = None if not isinstance(error, str) or not error else error
+    detail = _news_detail(status)
+    if status.get("degraded") or error_text is not None:
+        return ComponentHealth(
+            name="news",
+            status="error",
+            last_success_at=last_success,
+            error=error_text or "新闻采集连续落空，已退避",
+            detail=detail,
+        )
+    if last_success is None:
+        return ComponentHealth(
+            name="news",
+            status="unconfigured",
+            last_success_at=None,
+            error=None,
+            detail=detail or "新闻尚未采集",
+        )
+    if last_success < now - NEWS_STALE_AFTER:
+        return ComponentHealth(
+            name="news",
+            status="stale",
+            last_success_at=last_success,
+            error=None,
+            detail=detail or f"超过 {_window_label(NEWS_STALE_AFTER)}未成功采集",
+        )
+    return ComponentHealth(
+        name="news",
+        status="ok",
+        last_success_at=last_success,
+        error=None,
+        detail=detail,
+    )
+
+
+def _news_detail(status: Mapping[str, Any]) -> str:
+    """`上次运行 …，下次 …，耗时 …ms，间隔 …s，连续落空 N 轮`。"""
+
+    parts: list[str] = []
+    last_run = _parse_iso(status.get("last_run_at"))
+    next_run = _parse_iso(status.get("next_run_at"))
+    if last_run is not None:
+        parts.append(f"上次运行 {last_run.isoformat().replace('+00:00', 'Z')}")
+    if next_run is not None:
+        parts.append(f"下次 {next_run.isoformat().replace('+00:00', 'Z')}")
+    duration = status.get("duration_ms")
+    if isinstance(duration, int):
+        parts.append(f"耗时 {duration}ms")
+    interval = status.get("interval_seconds")
+    if isinstance(interval, int):
+        parts.append(f"间隔 {interval}s")
+    empty_rounds = status.get("consecutive_empty_rounds")
+    if isinstance(empty_rounds, int) and empty_rounds > 0:
+        parts.append(f"连续落空 {empty_rounds} 轮")
+    # 保留窗口的清理结果只在真的删了行时才写，避免每轮都挂一句「清理过期 0 条」。
+    last_round = status.get("last_round")
+    pruned = last_round.get("pruned") if isinstance(last_round, Mapping) else None
+    if isinstance(pruned, int) and pruned > 0:
+        parts.append(f"清理过期 {pruned} 条")
+    return "，".join(parts)
+
+
 def _equity_detail(status: Mapping[str, Any]) -> str:
     """`上次运行 …，下次 …，耗时 …ms，连续失败 N 次`：调度可观测性写在 detail 里。"""
 
@@ -506,12 +590,13 @@ def system_health(
     ws_status: Mapping[str, Any] | None = None,
     macro_status: Mapping[str, Any] | None = None,
     equity_status: Mapping[str, Any] | None = None,
+    news_status: Mapping[str, Any] | None = None,
     clock: Clock | None = None,
 ) -> SystemHealth:
     """执行一次健康检查；任何一项失败都只降级该项。
 
-    `macro_status` / `equity_status` 由装配层从调度器读来（与 `ws_status` 同一做法）：
-    `app/market` 不 import `app/macro` 或 `app/equity`，避免业务包互相依赖。
+    `macro_status` / `equity_status` / `news_status` 由装配层从调度器读来（与
+    `ws_status` 同一做法）：`app/market` 不 import 这些业务包，避免业务包互相依赖。
     """
 
     now = (clock or SystemClock()).now().replace(microsecond=0)
@@ -534,6 +619,7 @@ def system_health(
         _candle_component(now, coverage, coverage_error),
         _safe("macro", lambda: _macro(now, macro_status)),
         _safe("equity", lambda: _equity(now, equity_status)),
+        _safe("news", lambda: _news(now, news_status)),
     )
     status = "ok" if all(item.status == "ok" for item in components) else "degraded"
     return SystemHealth(status=status, checked_at=now, components=components)

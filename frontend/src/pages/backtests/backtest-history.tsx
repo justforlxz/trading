@@ -4,7 +4,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "../../components/ui/card";
 import type { BacktestRunSummary } from "../../lib/api";
 import { instTypeLabel, signedTone, signedValue } from "../../lib/display";
@@ -34,6 +33,9 @@ function metricRow(label: string, value: string, tone = false) {
  * 历史结果：一次回测一张卡片，并排铺开，方便对比不同参数组合。
  *
  * 卡片只放后端返回的数值，不做任何派生计算，也不判断哪一张「更好」。
+ *
+ * 卡片区自己滚动（高度用内联样式：构建产物里没有对应的高度类，见 design.md §3），
+ * 与排名各用一个滚动容器。
  */
 export function BacktestHistoryPanel({
   runs,
@@ -47,7 +49,7 @@ export function BacktestHistoryPanel({
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <CardTitle>历史结果</CardTitle>
+          <h2 className="text-base font-semibold tracking-tight">历史结果</h2>
           <span className="text-xs text-muted-foreground">{total} 条</span>
         </div>
         <CardDescription>
@@ -59,7 +61,10 @@ export function BacktestHistoryPanel({
         {runs.length === 0 ? (
           <p className="text-sm text-muted-foreground">还没有回测记录。</p>
         ) : (
-          <div className="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">
+          <div
+            className="grid gap-3 lg:grid-cols-2 xl:grid-cols-3"
+            style={{ maxHeight: "22rem", overflowY: "auto" }}
+          >
             {runs.map((run) => (
               <div
                 key={run.run_id}

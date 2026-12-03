@@ -3,7 +3,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "../../components/ui/card";
 import type { BacktestMetric, BacktestRankingResponse } from "../../lib/api";
 import { instTypeLabel, signedTone, signedValue } from "../../lib/display";
@@ -32,6 +31,9 @@ export type BacktestRankingPanelProps = {
  *
  * 名次由当前选中的那一个指标决定，不引入第二把尺子；后端也不会为任何一行加上
  * 「推荐」标记，谁能用由人自己判断。
+ *
+ * 表格区自己滚动（高度用内联样式：构建产物里没有对应的高度类，见 design.md §3），
+ * 行数再多也不会把页面撑长，也不会和历史结果共用同一个滚动容器。
  */
 export function BacktestRankingPanel({
   ranking,
@@ -43,7 +45,7 @@ export function BacktestRankingPanel({
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <CardTitle>排名</CardTitle>
+          <h2 className="text-base font-semibold tracking-tight">排名</h2>
           <select
             className={SELECT_CLASS}
             value={metric}
@@ -64,7 +66,7 @@ export function BacktestRankingPanel({
         {!ranking || ranking.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">该数据源还没有回测结果。</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" style={{ maxHeight: "22rem", overflowY: "auto" }}>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b text-left text-xs text-muted-foreground">

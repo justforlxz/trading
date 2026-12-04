@@ -30,6 +30,7 @@ TESTS_ROOT = BACKEND_ROOT / "tests"
 # 业务包清单：与 `app/` 下的目录一一对应；新增模块必须先在此登记。
 PACKAGES: tuple[str, ...] = (
     "activity",
+    "agent",
     "alerts",
     "analysis",
     "api",
@@ -73,6 +74,9 @@ INFRA: frozenset[str] = frozenset({"config", "core"})
 ALLOWED_DEPS: dict[str, frozenset[str]] = {
     # 活动只追加事件行，不反过来依赖写活动的业务模块。
     "activity": frozenset({"db"}),
+    # Agent 模型端点（MKACG-1040）：地址与模型等参数存在设置文档的 `agent` 分组里，因此
+    # 只读 `settings`；密钥不落库，直接从环境变量取。它不构造 prompt、不碰回测。
+    "agent": frozenset({"settings"}),
     # 提醒扫描读取自选、持仓、指标与风险结果，只写提醒与活动表。大盘异动要看 10Y 与
     # 2Y→10Y 利差的日结值，因此还要读宏观域的只读读数（只读，不触发抓取）。自选异动
     # 规则（MKACG-1028）存在设置文档里，扫描读那份规则表；写入仍由接口层调本域的校验

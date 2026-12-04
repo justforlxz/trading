@@ -80,6 +80,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Configuration
+         * @description 当前生效的端点配置：设置文档优先，环境变量兜底，密钥只报是否已配置。
+         */
+        get: operations["get_agent_configuration_api_agent_config_get"];
+        /**
+         * Put Agent Configuration
+         * @description 按字段部分更新端点配置；未提交的字段保持库中原值。
+         */
+        put: operations["put_agent_configuration_api_agent_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-config/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Agent Config Test
+         * @description 用同一套客户端发一句固定 prompt，如实返回耗时与成败。
+         */
+        post: operations["post_agent_config_test_api_agent_config_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/summary": {
         parameters: {
             query?: never;
@@ -1442,7 +1486,7 @@ export interface paths {
         };
         /**
          * Get System Health
-         * @description 数据库、OKX REST、OKX WebSocket、任务队列、K 线覆盖、宏观与美股渠道。
+         * @description 数据库、OKX REST、OKX WebSocket、任务队列、K 线覆盖、宏观、美股与新闻渠道。
          */
         get: operations["get_system_health_api_system_health_get"];
         put?: never;
@@ -1843,6 +1887,82 @@ export interface components {
             items: components["schemas"]["ActivityItem"][];
             /** Next Cursor */
             next_cursor?: string | null;
+        };
+        /**
+         * AgentConfigResponse
+         * @description 生效中的端点配置；地址与模型是合并了环境变量兜底之后的值。
+         * @example {
+         *       "api_key_configured": false,
+         *       "base_url": "",
+         *       "max_concurrency": 8,
+         *       "max_retries": 2,
+         *       "model": "",
+         *       "retry_backoff_seconds": 0.5,
+         *       "timeout_seconds": 60
+         *     }
+         */
+        AgentConfigResponse: {
+            /** Api Key Configured */
+            api_key_configured: boolean;
+            /** Base Url */
+            base_url: string;
+            /** Max Concurrency */
+            max_concurrency: number;
+            /** Max Retries */
+            max_retries: number;
+            /** Model */
+            model: string;
+            /** Retry Backoff Seconds */
+            retry_backoff_seconds: number;
+            /** Timeout Seconds */
+            timeout_seconds: number;
+        };
+        /**
+         * AgentConfigTestResponse
+         * @description 一次连通性自测的结果；失败时 `error` 是可读原因，且不含密钥。
+         *
+         *     `reply` 与 `error` 各占一半：成功时只有 `reply`，失败时只有 `error`。两者都给默认值
+         *     `None`，因为 FastAPI 导出契约时会丢掉 example 里的 `null` 字段——声明成必填的话，
+         *     生成的 MSW fixture 就会缺字段，与契约自相矛盾。
+         * @example {
+         *       "elapsed_ms": 5187,
+         *       "model": "group/flash",
+         *       "ok": true,
+         *       "reply": "OK"
+         *     }
+         */
+        AgentConfigTestResponse: {
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Error */
+            error?: string | null;
+            /** Model */
+            model: string;
+            /** Ok */
+            ok: boolean;
+            /** Reply */
+            reply?: string | null;
+        };
+        /**
+         * AgentConfigUpdate
+         * @description 端点配置的可写字段；不提交的字段保持库中原值。
+         *
+         *     地址留空表示「用环境变量里的值」，非空必须是 `http://` 或 `https://` 开头的完整
+         *     地址（否则 400）。模型名同理可以留空。并发、超时与重试的区间与设置域共用一份常量。
+         */
+        AgentConfigUpdate: {
+            /** Base Url */
+            base_url?: string | null;
+            /** Max Concurrency */
+            max_concurrency?: number | null;
+            /** Max Retries */
+            max_retries?: number | null;
+            /** Model */
+            model?: string | null;
+            /** Retry Backoff Seconds */
+            retry_backoff_seconds?: number | null;
+            /** Timeout Seconds */
+            timeout_seconds?: number | null;
         };
         /**
          * AiSummaryPoint
@@ -4466,6 +4586,7 @@ export interface components {
             /** Last Sync At */
             last_sync_at?: string | null;
             macro: components["schemas"]["MacroSettings"];
+            news: components["schemas"]["NewsSettings"];
             /** Subscribed Instruments */
             subscribed_instruments?: string[];
         };
@@ -4476,6 +4597,7 @@ export interface components {
         DataSourceSettingsUpdate: {
             equity?: components["schemas"]["EquitySettingsUpdate"] | null;
             macro?: components["schemas"]["MacroSettingsUpdate"] | null;
+            news?: components["schemas"]["NewsSettingsUpdate"] | null;
             /** Subscribed Instruments */
             subscribed_instruments?: string[] | null;
         };
@@ -6333,6 +6455,70 @@ export interface components {
             rsi14?: string | null;
         };
         /**
+         * NewsBackoffSettings
+         * @description 连续多少轮全空后退避，以及退避后的间隔。
+         */
+        NewsBackoffSettings: {
+            /** Empty Rounds */
+            empty_rounds: number;
+            /** Minute */
+            minute: string;
+        };
+        /**
+         * NewsBackoffSettingsUpdate
+         * @description 退避策略：连续落空轮次与退避间隔。
+         */
+        NewsBackoffSettingsUpdate: {
+            /** Empty Rounds */
+            empty_rounds?: number | null;
+            /** Minute */
+            minute?: ("10m" | "30m") | null;
+        };
+        /**
+         * NewsSchedulerSettings
+         * @description 新闻采集周期：`10m` / `30m`。
+         */
+        NewsSchedulerSettings: {
+            /** Minute */
+            minute: string;
+        };
+        /**
+         * NewsSchedulerSettingsUpdate
+         * @description 采集周期，只接受实现支持的取值。
+         */
+        NewsSchedulerSettingsUpdate: {
+            /** Minute */
+            minute?: ("10m" | "30m") | null;
+        };
+        /**
+         * NewsSettings
+         * @description 新闻数据源的只读视图；searxng 地址属于服务端内部参数，不经 HTTP 暴露。
+         */
+        NewsSettings: {
+            /** Aliases */
+            aliases?: {
+                [key: string]: string[];
+            };
+            backoff: components["schemas"]["NewsBackoffSettings"];
+            /** Retention Days */
+            retention_days: number;
+            scheduler: components["schemas"]["NewsSchedulerSettings"];
+        };
+        /**
+         * NewsSettingsUpdate
+         * @description 新闻分组的可写字段；未提交的子项保持原值，别名表整体替换。
+         */
+        NewsSettingsUpdate: {
+            /** Aliases */
+            aliases?: {
+                [key: string]: string[];
+            } | null;
+            backoff?: components["schemas"]["NewsBackoffSettingsUpdate"] | null;
+            /** Retention Days */
+            retention_days?: number | null;
+            scheduler?: components["schemas"]["NewsSchedulerSettingsUpdate"] | null;
+        };
+        /**
          * NotificationChannelTestRequest
          * @description 测试发送：只针对两个外部通道，浏览器通道不需要（页面自己就能验证）。
          */
@@ -7747,6 +7933,22 @@ export interface components {
          *               "daily": "cboe",
          *               "minute": "yahoo"
          *             }
+         *           }
+         *         },
+         *         "news": {
+         *           "aliases": {
+         *             "XAAPL-USDT": [
+         *               "Apple",
+         *               "AAPL"
+         *             ]
+         *           },
+         *           "backoff": {
+         *             "empty_rounds": 3,
+         *             "minute": "30m"
+         *           },
+         *           "retention_days": 7,
+         *           "scheduler": {
+         *             "minute": "10m"
          *           }
          *         },
          *         "subscribed_instruments": []
@@ -9206,6 +9408,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_configuration_api_agent_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentConfigResponse"];
+                };
+            };
+        };
+    };
+    put_agent_configuration_api_agent_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentConfigUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentConfigResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_agent_config_test_api_agent_config_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentConfigTestResponse"];
                 };
             };
         };

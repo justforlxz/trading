@@ -4,6 +4,11 @@
 fixture 与前端类型都由 `contracts/openapi.json` 生成，不从这里手抄。
 """
 
+from app.api.schemas.agent import (
+    AgentConfigResponse,
+    AgentConfigTestResponse,
+    AgentConfigUpdate,
+)
 from app.api.schemas.alerts import (
     ActivityItem,
     ActivityListResponse,
@@ -321,6 +326,9 @@ __all__ = [
     "AccountSyncResponse",
     "ActivityItem",
     "ActivityListResponse",
+    "AgentConfigResponse",
+    "AgentConfigTestResponse",
+    "AgentConfigUpdate",
     "AiSummaryPoint",
     "AiSummaryResponse",
     "AiSummarySource",

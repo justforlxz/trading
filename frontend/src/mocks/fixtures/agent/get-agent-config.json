@@ -1,0 +1,9 @@
+{
+  "api_key_configured": false,
+  "base_url": "",
+  "max_concurrency": 8,
+  "max_retries": 2,
+  "model": "",
+  "retry_backoff_seconds": 0.5,
+  "timeout_seconds": 60
+}

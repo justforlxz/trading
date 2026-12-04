@@ -29,6 +29,22 @@
         }
       }
     },
+    "news": {
+      "aliases": {
+        "XAAPL-USDT": [
+          "Apple",
+          "AAPL"
+        ]
+      },
+      "backoff": {
+        "empty_rounds": 3,
+        "minute": "30m"
+      },
+      "retention_days": 7,
+      "scheduler": {
+        "minute": "10m"
+      }
+    },
     "subscribed_instruments": []
   },
   "display": {

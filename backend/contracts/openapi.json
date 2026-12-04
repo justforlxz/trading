@@ -608,6 +608,199 @@
         "title": "ActivityListResponse",
         "type": "object"
       },
+      "AgentConfigResponse": {
+        "description": "生效中的端点配置；地址与模型是合并了环境变量兜底之后的值。",
+        "examples": [
+          {
+            "api_key_configured": false,
+            "base_url": "",
+            "max_concurrency": 8,
+            "max_retries": 2,
+            "model": "",
+            "retry_backoff_seconds": 0.5,
+            "timeout_seconds": 60.0
+          }
+        ],
+        "properties": {
+          "api_key_configured": {
+            "title": "Api Key Configured",
+            "type": "boolean"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "max_concurrency": {
+            "title": "Max Concurrency",
+            "type": "integer"
+          },
+          "max_retries": {
+            "title": "Max Retries",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "retry_backoff_seconds": {
+            "title": "Retry Backoff Seconds",
+            "type": "number"
+          },
+          "timeout_seconds": {
+            "title": "Timeout Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "base_url",
+          "model",
+          "max_concurrency",
+          "timeout_seconds",
+          "max_retries",
+          "retry_backoff_seconds",
+          "api_key_configured"
+        ],
+        "title": "AgentConfigResponse",
+        "type": "object"
+      },
+      "AgentConfigTestResponse": {
+        "description": "一次连通性自测的结果；失败时 `error` 是可读原因，且不含密钥。\n\n`reply` 与 `error` 各占一半：成功时只有 `reply`，失败时只有 `error`。两者都给默认值\n`None`，因为 FastAPI 导出契约时会丢掉 example 里的 `null` 字段——声明成必填的话，\n生成的 MSW fixture 就会缺字段，与契约自相矛盾。",
+        "examples": [
+          {
+            "elapsed_ms": 5187,
+            "model": "group/flash",
+            "ok": true,
+            "reply": "OK"
+          }
+        ],
+        "properties": {
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply"
+          }
+        },
+        "required": [
+          "ok",
+          "model",
+          "elapsed_ms"
+        ],
+        "title": "AgentConfigTestResponse",
+        "type": "object"
+      },
+      "AgentConfigUpdate": {
+        "additionalProperties": false,
+        "description": "端点配置的可写字段；不提交的字段保持库中原值。\n\n地址留空表示「用环境变量里的值」，非空必须是 `http://` 或 `https://` 开头的完整\n地址（否则 400）。模型名同理可以留空。并发、超时与重试的区间与设置域共用一份常量。",
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "maximum": 32.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
+          "max_retries": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Retries"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "retry_backoff_seconds": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Backoff Seconds"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "maximum": 600.0,
+                "minimum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          }
+        },
+        "title": "AgentConfigUpdate",
+        "type": "object"
+      },
       "AiSummaryPoint": {
         "description": "摘要里的一个事实点；`sources` 至少一条。",
         "properties": {
@@ -16898,6 +17091,90 @@
         "summary": "Get Activity",
         "tags": [
           "alerts"
+        ]
+      }
+    },
+    "/api/agent-config": {
+      "get": {
+        "description": "当前生效的端点配置：设置文档优先，环境变量兜底，密钥只报是否已配置。",
+        "operationId": "get_agent_configuration_api_agent_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConfigResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Agent Configuration",
+        "tags": [
+          "agent"
+        ]
+      },
+      "put": {
+        "description": "按字段部分更新端点配置；未提交的字段保持库中原值。",
+        "operationId": "put_agent_configuration_api_agent_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentConfigUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConfigResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Agent Configuration",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent-config/test": {
+      "post": {
+        "description": "用同一套客户端发一句固定 prompt，如实返回耗时与成败。",
+        "operationId": "post_agent_config_test_api_agent_config_test_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConfigTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Post Agent Config Test",
+        "tags": [
+          "agent"
         ]
       }
     },

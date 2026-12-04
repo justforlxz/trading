@@ -6,6 +6,9 @@ import getAccountEquityCurve from "./fixtures/positions/get-account-equity-curve
 import getAccountSummary from "./fixtures/positions/get-account-summary.json";
 import postAccountSync from "./fixtures/positions/post-account-sync.json";
 import getActivity from "./fixtures/alerts/get-activity.json";
+import getAgentConfig from "./fixtures/agent/get-agent-config.json";
+import putAgentConfig from "./fixtures/agent/put-agent-config.json";
+import postAgentConfigTest from "./fixtures/agent/post-agent-config-test.json";
 import postAiSummary from "./fixtures/ai/post-ai-summary.json";
 import getAlerts from "./fixtures/alerts/get-alerts.json";
 import patchAlertsAlertId from "./fixtures/alerts/patch-alerts-alert_id.json";
@@ -93,6 +96,9 @@ export const handlers = [
   http.get("*/api/account/summary", () => HttpResponse.json(getAccountSummary)),
   http.post("*/api/account/sync", () => HttpResponse.json(postAccountSync)),
   http.get("*/api/activity", () => HttpResponse.json(getActivity)),
+  http.get("*/api/agent-config", () => HttpResponse.json(getAgentConfig)),
+  http.put("*/api/agent-config", () => HttpResponse.json(putAgentConfig)),
+  http.post("*/api/agent-config/test", () => HttpResponse.json(postAgentConfigTest)),
   http.post("*/api/ai/summary", () => HttpResponse.json(postAiSummary)),
   http.get("*/api/alerts", () => HttpResponse.json(getAlerts)),
   http.patch("*/api/alerts/:alert_id", () => HttpResponse.json(patchAlertsAlertId)),

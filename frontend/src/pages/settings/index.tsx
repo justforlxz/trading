@@ -10,17 +10,29 @@ import {
   CardTitle,
 } from "../../components/ui/card";
 import {
+  fetchAgentConfig,
   fetchNotificationDeliveries,
   fetchSettings,
   fetchSystemHealth,
+  testAgentConfig,
   testNotificationChannel,
+  updateAgentConfig,
   updateSettings,
+  type AgentConfigResponse,
+  type AgentConfigTestResponse,
   type DeliveryItem,
   type DisplaySettings,
   type NotificationChannel,
   type SettingsResponse,
   type SystemHealthResponse,
 } from "../../lib/api";
+import {
+  agentConfigPatch,
+  agentKeyStateText,
+  agentTestText,
+  toAgentConfigDraft,
+  type AgentConfigDraft,
+} from "../../lib/agent-config";
 import { formatBeijingTime } from "../../lib/display";
 import {
   currentPermissionState,
@@ -232,6 +244,12 @@ export type SettingsViewProps = {
   deliveriesLoading: boolean;
   deliveriesError: string | null;
   testingChannel: NotificationChannel | null;
+  agentConfig: AgentConfigResponse | null;
+  agentDraft: AgentConfigDraft | null;
+  agentBusy: boolean;
+  agentTest: AgentConfigTestResponse | null;
+  agentNotice: string | null;
+  agentError: string | null;
   busy: boolean;
   error: string | null;
   notice: string | null;
@@ -248,6 +266,9 @@ export type SettingsViewProps = {
   onRefreshDeliveries: () => void;
   onTestChannel: (channel: NotificationChannel) => void;
   onRequestNotificationPermission: () => void;
+  onAgentDraftChange: (patch: Partial<AgentConfigDraft>) => void;
+  onSaveAgent: () => void;
+  onTestAgent: () => void;
 };
 
 /**
@@ -271,6 +292,12 @@ export function SettingsView({
   deliveriesLoading,
   deliveriesError,
   testingChannel,
+  agentConfig,
+  agentDraft,
+  agentBusy,
+  agentTest,
+  agentNotice,
+  agentError,
   busy,
   error,
   notice,
@@ -284,6 +311,9 @@ export function SettingsView({
   onRefreshDeliveries,
   onTestChannel,
   onRequestNotificationPermission,
+  onAgentDraftChange,
+  onSaveAgent,
+  onTestAgent,
 }: SettingsViewProps) {
   // 测试发送只读已保存的接收方，输入框里的草稿值不参与投递：两种情况都要提醒。
   // 一是草稿与保存值不一致（改了没保存），二是还没有保存值（首次配置）。
@@ -729,6 +759,70 @@ export function SettingsView({
 
         <Card>
           <CardHeader>
+            <CardTitle>Agent 模型</CardTitle>
+            <CardDescription>
+              Agent 回测用来生成决策的 OpenAI 兼容端点。地址与模型保存在设置文档里，保存后
+              立即生效；密钥只从后端环境变量读取，接口与页面都不显示内容，只报「已配置 /
+              未配置」。并发、超时与重试参数由接口管理，这里只展示当前生效值。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TextField
+                label="端点地址"
+                value={agentDraft?.baseUrl ?? ""}
+                onChange={(value) => onAgentDraftChange({ baseUrl: value })}
+              />
+              <TextField
+                label="模型名"
+                value={agentDraft?.model ?? ""}
+                onChange={(value) => onAgentDraftChange({ model: value })}
+              />
+            </div>
+            <div className="rounded-md border px-3 py-1">
+              <FactRow label="密钥" value={agentKeyStateText(agentConfig?.api_key_configured ?? false)} />
+              <FactRow
+                label="并发上限"
+                value={agentConfig ? String(agentConfig.max_concurrency) : "读取中…"}
+              />
+              <FactRow
+                label="单次超时"
+                value={agentConfig ? `${agentConfig.timeout_seconds} 秒` : "读取中…"}
+              />
+              <FactRow
+                label="重试次数"
+                value={agentConfig ? String(agentConfig.max_retries) : "读取中…"}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={onSaveAgent} disabled={agentBusy}>
+                {agentBusy ? "处理中…" : "保存 Agent 配置"}
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={onTestAgent} disabled={agentBusy}>
+                测试连接
+              </Button>
+              {agentNotice ? (
+                <span className="text-sm text-emerald-600 dark:text-emerald-400">{agentNotice}</span>
+              ) : null}
+              {agentError ? <span className="text-sm text-destructive">{agentError}</span> : null}
+            </div>
+            {agentTest ? (
+              <p
+                className="text-sm text-muted-foreground"
+                data-agent-test={agentTest.ok ? "ok" : "failed"}
+              >
+                {agentTestText(agentTest)}
+              </p>
+            ) : null}
+            <p className="text-xs text-muted-foreground">
+              地址与模型留空表示「用后端环境变量里的值」；地址必须以 http:// 或 https:// 开头。
+              「测试连接」读的是已保存的配置，改了地址或模型请先保存。
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
             <CardTitle>密钥状态</CardTitle>
             <CardDescription>
               只展示掩码后的 API Key 与配置状态。Secret 与 Passphrase 由环境变量注入，
@@ -783,6 +877,12 @@ export default function SettingsPage() {
   const [deliveriesLoading, setDeliveriesLoading] = useState(true);
   const [deliveriesError, setDeliveriesError] = useState<string | null>(null);
   const [testingChannel, setTestingChannel] = useState<NotificationChannel | null>(null);
+  const [agentConfig, setAgentConfig] = useState<AgentConfigResponse | null>(null);
+  const [agentDraft, setAgentDraft] = useState<AgentConfigDraft | null>(null);
+  const [agentBusy, setAgentBusy] = useState(false);
+  const [agentTest, setAgentTest] = useState<AgentConfigTestResponse | null>(null);
+  const [agentNotice, setAgentNotice] = useState<string | null>(null);
+  const [agentError, setAgentError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -828,6 +928,59 @@ export default function SettingsPage() {
     loadHealth();
     loadDeliveries();
   }, []);
+
+  // Agent 端点是独立资源：它不参与设置文档的保存，读失败也不影响其余设置。
+  useEffect(() => {
+    let active = true;
+    fetchAgentConfig()
+      .then((value) => {
+        if (!active) return;
+        setAgentConfig(value);
+        setAgentDraft(toAgentConfigDraft(value));
+      })
+      .catch((reason: unknown) => {
+        if (active) setAgentError(messageOf(reason, "Agent 配置读取失败"));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const updateAgent = (patch: Partial<AgentConfigDraft>) => {
+    setAgentDraft((current) => (current ? { ...current, ...patch } : current));
+  };
+
+  const saveAgent = async () => {
+    if (!agentDraft) return;
+    setAgentBusy(true);
+    setAgentNotice(null);
+    setAgentError(null);
+    try {
+      const updated = await updateAgentConfig(agentConfigPatch(agentDraft));
+      setAgentConfig(updated);
+      setAgentDraft(toAgentConfigDraft(updated));
+      setAgentNotice("Agent 配置已保存");
+    } catch (reason) {
+      setAgentError(messageOf(reason, "Agent 配置保存失败"));
+    } finally {
+      setAgentBusy(false);
+    }
+  };
+
+  // 自测读的是已保存的配置（服务端每次现读设置表），草稿不参与，因此改完要先保存。
+  const runAgentTest = async () => {
+    setAgentBusy(true);
+    setAgentNotice(null);
+    setAgentError(null);
+    setAgentTest(null);
+    try {
+      setAgentTest(await testAgentConfig());
+    } catch (reason) {
+      setAgentError(messageOf(reason, "连通性自测失败"));
+    } finally {
+      setAgentBusy(false);
+    }
+  };
 
   const testChannel = async (channel: NotificationChannel) => {
     setTestingChannel(channel);
@@ -943,6 +1096,12 @@ export default function SettingsPage() {
       deliveriesLoading={deliveriesLoading}
       deliveriesError={deliveriesError}
       testingChannel={testingChannel}
+      agentConfig={agentConfig}
+      agentDraft={agentDraft}
+      agentBusy={agentBusy}
+      agentTest={agentTest}
+      agentNotice={agentNotice}
+      agentError={agentError}
       busy={busy}
       error={error}
       notice={notice}
@@ -960,6 +1119,9 @@ export default function SettingsPage() {
       onRefreshDeliveries={loadDeliveries}
       onTestChannel={testChannel}
       onRequestNotificationPermission={requestNotificationPermission}
+      onAgentDraftChange={updateAgent}
+      onSaveAgent={saveAgent}
+      onTestAgent={runAgentTest}
     />
   );
 }

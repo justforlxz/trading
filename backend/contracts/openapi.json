@@ -9163,7 +9163,8 @@
                 "title": "ASTS 与运营商达成新协议",
                 "url": "example.com/news/asts-deal"
               }
-            ]
+            ],
+            "risk_reward": "1.63"
           }
         ],
         "properties": {
@@ -9213,6 +9214,18 @@
             },
             "title": "News Refs",
             "type": "array"
+          },
+          "risk_reward": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Reward"
           }
         },
         "required": [

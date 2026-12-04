@@ -18,6 +18,7 @@ from app.agent.advice import (
     ENTRY_IN_RANGE,
     ENTRY_UNKNOWN,
     entry_status,
+    risk_reward,
 )
 from app.agent.response import validate_advice
 from app.core import UpstreamError
@@ -71,6 +72,49 @@ def test_entry_status_unknown_without_both_bounds(
     """缺任一价格时判定不了；编一个「区间内」就是假数据。"""
 
     assert entry_status(last, low, high) == ENTRY_UNKNOWN
+
+
+# ---------------------------------------------------------------- risk_reward
+
+
+def test_risk_reward_uses_entry_midpoint_for_long() -> None:
+    # (34.50 - 29.85) / (29.85 - 27.00) = 1.63
+    ratio = risk_reward(
+        "open_long", Decimal("29.40"), Decimal("30.30"), Decimal("27.00"), Decimal("34.50")
+    )
+
+    assert ratio == Decimal("1.63")
+
+
+def test_risk_reward_follows_short_position_on_add() -> None:
+    # 空头：止损在上方（33.00）、目标在下方（24.00），报酬 / 风险 = 5.85 / 3.15
+    ratio = risk_reward(
+        "add",
+        Decimal("29.40"),
+        Decimal("30.30"),
+        Decimal("33.00"),
+        Decimal("24.00"),
+        "short",
+    )
+
+    assert ratio == Decimal("1.86")
+
+
+def test_risk_reward_one_sided_entry_uses_that_price() -> None:
+    # 只有下沿时以它为入场价：(34.50 - 29.40) / (29.40 - 27.00) = 2.13
+    ratio = risk_reward("open_long", Decimal("29.40"), None, Decimal("27.00"), Decimal("34.50"))
+
+    assert ratio == Decimal("2.13")
+
+
+@pytest.mark.parametrize(
+    ("stop", "target"),
+    [(None, Decimal("34.50")), (Decimal("27.00"), None), (Decimal("30.00"), Decimal("34.50"))],
+)
+def test_risk_reward_none_when_prices_missing_or_risk_not_positive(
+    stop: Decimal | None, target: Decimal | None
+) -> None:
+    assert risk_reward("open_long", Decimal("29.40"), Decimal("30.30"), stop, target) is None
 
 
 # ---------------------------------------------------------------- validate_advice

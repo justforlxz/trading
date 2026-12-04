@@ -66,6 +66,20 @@ export function signalTone(action: SignalAction): string {
   return "text-muted-foreground";
 }
 
+/**
+ * 涨跌文字的成对配色：浅色用 700 档。
+ *
+ * `signedTone` 的 600 档在白卡片上实测只有 3.77（emerald-600），正文与小字都达不到
+ * 4.5:1；详情页这些数值紧挨着正文，因此登记一档 700。
+ */
+export function textTone(value: string | null | undefined): string {
+  if (value == null) return "text-muted-foreground";
+  const trimmed = value.trim();
+  if (trimmed.startsWith("-")) return "text-rose-700 dark:text-rose-400";
+  if (Number(trimmed) === 0) return "text-muted-foreground";
+  return "text-emerald-700 dark:text-emerald-400";
+}
+
 /** 后端时间戳是 UTC；界面统一按北京时间显示。 */
 export function formatBeijingTime(iso: string, withTime = true): string {
   const date = new Date(iso);
@@ -81,4 +95,52 @@ export function formatBeijingTime(iso: string, withTime = true): string {
     parts.find((part) => part.type === type)?.value ?? "";
   const day = `${pick("year")}-${pick("month")}-${pick("day")}`;
   return withTime ? `${day} ${pick("hour")}:${pick("minute")}` : day;
+}
+
+const pad2 = (value: number): string => String(value).padStart(2, "0");
+
+/**
+ * 详情页 AI 建议按 UTC 显示（与 MKACG-1033 的图表读数同一口径）。
+ *
+ * 只换时区，不改数据：入参是后端 `as_of` / `generated_at` 的 ISO 字符串。
+ */
+export function formatUtcTime(iso: string, withTime = true): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const day = `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+  return withTime ? `${day} ${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())}` : day;
+}
+
+/** 只要 UTC 的「时:分」，用于建议卡右上角的时间戳。 */
+export function utcClock(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return `${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())}`;
+}
+
+
+/** 数值缺省文案；与详情页各表的「未生成」保持同一个词。 */
+export const DISPLAY_MISSING = "未生成";
+
+/** 只做显示精度，数值本身原样来自后端；缺值写「未生成」，不写 0。 */
+export function numberText(
+  value: string | null | undefined,
+  places = 2,
+  fallback = DISPLAY_MISSING,
+): string {
+  if (value == null) return fallback;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return value;
+  return number.toFixed(places);
+}
+
+/** 只做显示精度与正负号；比率字段本身已是百分数（`-27.65` 表示 -27.65%）。 */
+export function percentText(
+  value: string | null | undefined,
+  fallback = DISPLAY_MISSING,
+): string {
+  if (value == null) return fallback;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return value;
+  return `${signedValue(number.toFixed(2))}%`;
 }

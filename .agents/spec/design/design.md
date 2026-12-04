@@ -391,6 +391,48 @@ const contrastOf = (el) => {
 接口、K 线与买卖记录并排两栏、900px 以下堆叠。买卖记录的分页与行点击定位分别由后续两单实现，
 原型里那两处只是占位。
 
+### 5.5 详情页 AI 信息带（MKACG-1046）
+
+原型 `detail-v8.html`（评审地址 `http://100.122.219.63:5195/detail-v8.html`）是详情页的视觉基线：
+桌面 ≥1024 两栏，左 K 线、右信息带；<1024 单栏且 K 线默认收起。
+
+**紧凑卡。** 右栏四张卡的高度档位是 54/71/130/217px，`Card` 默认的 `p-6` 放不进去。这四张卡
+统一用 `Card` 外壳 + `px-3`（12px）内边距：标题行 12px 上下、正文行 8px 上下、卡片之间
+`gap-3`（12px）。这是本文件允许的**唯一**内边距例外，新页面不要照抄成通用写法；其余卡片仍按
+§2.1 的 `p-6`。
+
+**组件位置。**
+
+| 区块 | 组件 | 数据来源 |
+| --- | --- | --- |
+| 我的持仓（全宽 54px） | `pages/instrument-detail/summary-cards.tsx` 的 `HoldingsBand` | `GET /api/positions/cards`，按 `inst_id` 取一条 |
+| AI 建议（右栏首卡） | `pages/instrument-detail/advice-card.tsx` | `POST /api/instruments/{id}/advice`，由页面数据层取，组件不发请求；盈亏比读响应里的 `risk_reward`（服务端按区间中点与方向算），前端只显示 |
+| 异动提醒（71px） | `pages/instrument-detail/notify-rules-card.tsx` 的紧凑视图 | 既有 `GET /api/notify-rules` + `/notify-rules/status` |
+| 最近提醒（130px，3 条） | `pages/instrument-detail/alerts-card.tsx`，「全部 N 条」进弹窗 | 既有 `GET /api/alerts` |
+| 分析指标（217px，2×5） | `analysis-metrics` 卡（同 `summary-cards.tsx`） | `/api/instruments/{id}/analysis` 的 indicators / levels |
+
+**三条硬约束（有 CI 守卫）。**
+
+1. 类名存在性：`frontend/scripts/audit-classes.cjs` 遍历这组文件的 `className` 字面量，按
+   Tailwind 转义规则在 `dist/assets/*.css` 里查完整选择器，缺一个即失败（CI 的
+   `pnpm audit:classes`）。**故意写错一个类会让 CI 变红**，不要靠肉眼。
+2. 底边对齐：桌面两列用 `items-stretch`，左列 K 线卡用 **`lg:min-h-full`**——不是 `h-full`：
+   `h-full` 会让卡片在固有高度计算里塌成 0，行高改由右栏决定，卡片被压扁、内容溢出到下方。
+   右栏靠内容自然达到 K 线高度（读数卡是最后一张），两列底边由同一行高决定。
+   不允许用 `justify-between` 拉开间距，也**不给任何卡片 `flex-1`**：拉伸出来的空白就是这条
+   约束要禁止的东西。差额只能靠补足有用信息解决。
+3. 对比度：涨跌类文字浅色用 **700 档**（`text-emerald-700` / `text-rose-700`），不用
+   `signedTone` 的 600 档——`emerald-600` 在白卡片上只有 3.77。详情页用
+   `lib/display.ts` 的 `textTone()`。
+
+**移动端。** K 线的展开/收起是同一个按钮，`aria-expanded` 与文案、箭头一起切换；`<640` 头部
+只留名称 + 价格 + 涨跌，副标题 `hidden sm:inline`、动作 `hidden sm:flex`，动作改由 `⋯` 打开
+`Dialog`。这些断点类必须写在 `src/**` 里让 Tailwind 生成，不要照抄原型 `#chartWrap{display:none}`
+那段媒体查询兜底。
+
+**时间。** 建议卡的 `generated_at`、提醒的 `triggered_at` 一律按 UTC 显示（`formatUtcTime` /
+`utcClock`），与 MKACG-1033 的图表读数同口径；其余页面仍按北京时间。
+
 ---
 
 ## 6. 范围边界

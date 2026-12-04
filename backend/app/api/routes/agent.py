@@ -344,6 +344,7 @@ def _advice_response(advice: InstrumentAdvice) -> InstrumentAdviceResponse:
             news_refs=list(decision.news_refs),
         ),
         entry_status=advice.entry_status,
+        risk_reward=optional_decimal_str(advice.risk_reward),
         news_refs=[
             AdviceNewsRefItem(
                 index=ref.index,

@@ -42,7 +42,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -90,6 +90,7 @@ __all__ = [
     "advice_template",
     "entry_status",
     "generate_advice",
+    "risk_reward",
 ]
 
 #: 提示词里给出的新闻条数上限：编号要能一眼对上，条数多了模型会挑花眼。
@@ -177,6 +178,8 @@ class InstrumentAdvice:
     as_of: datetime
     decision: AdviceDecision
     entry_status: str
+    #: 盈亏比（报酬 / 风险），服务端按入场区间中点与方向算好；缺失为 `None`。
+    risk_reward: Decimal | None
     news_refs: tuple[AdviceNewsRef, ...]
     context: AdviceContext
     model: str
@@ -212,6 +215,45 @@ def entry_status(
     if last < entry_low:
         return ENTRY_BELOW
     return ENTRY_IN_RANGE
+
+
+#: 盈亏比保留两位小数：接口给数值，展示层再决定显示几位。
+_RISK_REWARD_QUANT = Decimal("0.01")
+#: 有持仓时这几个动作沿用持仓方向；`open_short` 单独判空头。
+_POSITION_ACTIONS = frozenset({"add", "reduce", "close"})
+
+
+def risk_reward(
+    action: str,
+    entry_low: Decimal | None,
+    entry_high: Decimal | None,
+    stop_price: Decimal | None,
+    target_price: Decimal | None,
+    position_side: str = "flat",
+) -> Decimal | None:
+    """盈亏比：入场取区间中点，按方向算「报酬 / 风险」。
+
+    **只由服务端算**：前端不做派生计算（`AGENTS.md` §6），同一个数值只能有一套算法。
+    方向取 `action`：`open_short` 为空头；`add` / `reduce` / `close` 沿用当前持仓方向
+    （空头持仓加仓时止损在上方）；其余按多头。
+
+    任一端缺失、风险或报酬不为正时返回 `None`——此时无法给出有意义的比值，不编一个数。
+    """
+
+    if stop_price is None or target_price is None:
+        return None
+    if entry_low is not None and entry_high is not None:
+        entry = (entry_low + entry_high) / 2
+    else:
+        entry = entry_low if entry_low is not None else entry_high
+    if entry is None:
+        return None
+    short = action == "open_short" or (action in _POSITION_ACTIONS and position_side == "short")
+    risk = stop_price - entry if short else entry - stop_price
+    reward = entry - target_price if short else target_price - entry
+    if risk <= 0 or reward <= 0:
+        return None
+    return (reward / risk).quantize(_RISK_REWARD_QUANT, rounding=ROUND_HALF_UP)
 
 
 def generate_advice(
@@ -502,6 +544,14 @@ def _from_row(row: InstrumentAdviceRow, *, cached: bool) -> InstrumentAdvice:
         as_of=row.as_of,
         decision=decision,
         entry_status=row.entry_status,
+        risk_reward=risk_reward(
+            decision.action,
+            decision.entry_low,
+            decision.entry_high,
+            decision.stop_price,
+            decision.target_price,
+            context.position_side,
+        ),
         news_refs=news,
         context=context,
         model=row.model,

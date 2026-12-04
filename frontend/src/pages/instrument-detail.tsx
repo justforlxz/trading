@@ -4,10 +4,14 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { CandlestickChart } from "../components/chart/candlestick-chart";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
+import { Dialog } from "../components/ui/dialog";
+import { fetchPositionCards, type PositionCard } from "../lib/positions";
 import { StreamNotice, StreamTag } from "../components/ui/stream-status";
 import {
   fetchIndicatorCatalog,
   fetchIndicatorSeries,
+  fetchInstrumentAdvice,
+  type InstrumentAdviceResponse,
   fetchInstrumentAnalysis,
   fetchInstrumentStrategies,
   fetchStrategyVersions,
@@ -33,12 +37,14 @@ import {
 } from "../lib/api";
 import type { CandlestickInput, ChartPoint } from "../lib/chart-view";
 import {
+  DISPLAY_MISSING,
   assetTypeLabel,
   formatBeijingTime,
   instTypeLabel,
+  numberText as numberLabel,
+  percentText as percentLabel,
   priceChangeValue,
-  signedTone,
-  signedValue,
+  textTone,
 } from "../lib/display";
 import {
   launchVersionsForInstrument,
@@ -59,6 +65,9 @@ import { cn } from "../lib/utils";
 import { IndicatorParamsForm } from "./instrument-detail/indicator-params";
 import { InstrumentAlertsCard } from "./instrument-detail/alerts-card";
 import { InstrumentNotifyRulesCard } from "./instrument-detail/notify-rules-card";
+import { AdviceCard } from "./instrument-detail/advice-card";
+import type { AdviceCardState } from "../lib/advice";
+import { AnalysisMetricsCard, HoldingsBand, ReadingsCard } from "./instrument-detail/summary-cards";
 import { BacktestLaunchForm } from "./strategies/backtest-launch-form";
 
 const BAR_OPTIONS: Array<{ bar: InstrumentAnalysisBar; label: string }> = [
@@ -81,7 +90,7 @@ const DATA_SOURCE_LABELS: Record<string, string> = {
   okx_rest: "OKX REST 快照",
 };
 
-const PLACEHOLDER = "未生成";
+const PLACEHOLDER = DISPLAY_MISSING;
 const NOT_SYNCED = "尚未同步";
 /** 没有 K 线时也复用同一个对象：图表按 props 引用比较，每次渲染都换新对象会重置视窗。 */
 const EMPTY_CANDLES: CandlestickInput = { candles: [], overlays: [], gaps: [] };
@@ -92,25 +101,6 @@ function sourceLabel(source: string): string {
   return DATA_SOURCE_LABELS[source] ?? source;
 }
 
-/** 只做显示精度与正负号，数值本身原样来自后端。 */
-function percentLabel(value: string | null | undefined, fallback = PLACEHOLDER): string {
-  if (value == null) return fallback;
-  const number = Number(value);
-  if (!Number.isFinite(number)) return value;
-  return `${signedValue(number.toFixed(2))}%`;
-}
-
-/** 只做显示精度，数值本身原样来自后端。 */
-function numberLabel(
-  value: string | null | undefined,
-  places = 2,
-  fallback = PLACEHOLDER,
-): string {
-  if (value == null) return fallback;
-  const number = Number(value);
-  if (!Number.isFinite(number)) return value;
-  return number.toFixed(places);
-}
 
 /** 头部下方的行情信息行：四项各出现一次，缺值写「尚未提供」。 */
 export function QuoteFactsLine({
@@ -163,11 +153,6 @@ function loadErrorMessage(reason: unknown): string {
     return reason.message;
   }
   return "分析数据加载失败";
-}
-
-function valueTone(value: string | null | undefined): string {
-  if (value == null) return "text-muted-foreground";
-  return signedTone(value);
 }
 
 function Fact({
@@ -230,22 +215,22 @@ function TrendCard({ indicators }: { indicators: InstrumentAnalysisIndicators })
         {
           label: "价格与 MA20 距离",
           value: percentLabel(trend.price_vs_ma20_pct),
-          tone: valueTone(trend.price_vs_ma20_pct),
+          tone: textTone(trend.price_vs_ma20_pct),
         },
         {
           label: "价格与 MA60 距离",
           value: percentLabel(trend.price_vs_ma60_pct),
-          tone: valueTone(trend.price_vs_ma60_pct),
+          tone: textTone(trend.price_vs_ma60_pct),
         },
         {
           label: `MA20 ${trend.slope_window} 根斜率`,
           value: percentLabel(trend.ma20_slope_pct),
-          tone: valueTone(trend.ma20_slope_pct),
+          tone: textTone(trend.ma20_slope_pct),
         },
         {
           label: `MA60 ${trend.slope_window} 根斜率`,
           value: percentLabel(trend.ma60_slope_pct),
-          tone: valueTone(trend.ma60_slope_pct),
+          tone: textTone(trend.ma60_slope_pct),
         },
       ]}
     />
@@ -316,7 +301,7 @@ function RelativeStrengthCard({ indicators }: { indicators: InstrumentAnalysisIn
         {
           label: "超额收益",
           value: percentLabel(relative.excess_return_pct),
-          tone: valueTone(relative.excess_return_pct),
+          tone: textTone(relative.excess_return_pct),
         },
       ]}
     />
@@ -333,7 +318,7 @@ function CorrelationRow({ row }: { row: InstrumentAnalysisCorrelation }) {
       <td className="py-2 pr-4 text-xs text-muted-foreground">
         {row.role === "benchmark" ? "基准" : "关联资产"}
       </td>
-      <td className={cn("py-2 pr-4 font-mono text-sm tabular-nums", valueTone(row.coefficient))}>
+      <td className={cn("py-2 pr-4 font-mono text-sm tabular-nums", textTone(row.coefficient))}>
         {row.coefficient == null ? "样本不足" : numberLabel(row.coefficient)}
       </td>
       <td className="py-2 pr-4 font-mono text-sm tabular-nums">
@@ -379,7 +364,7 @@ function LinkedStrategyRow({ row }: { row: InstrumentAnalysisLinkedBacktest }) {
       <td className="py-3 pr-4 text-xs text-muted-foreground">
         {row.backtest_start_date} ~ {row.backtest_end_date}
       </td>
-      <td className={cn("py-3 pr-4 text-right font-mono text-sm", valueTone(row.total_return_pct))}>
+      <td className={cn("py-3 pr-4 text-right font-mono text-sm", textTone(row.total_return_pct))}>
         {percentLabel(row.total_return_pct)}
       </td>
       <td className="py-3 pr-4 text-right font-mono text-sm">
@@ -468,6 +453,18 @@ export default function InstrumentDetailPage() {
   const [indicatorSeriesError, setIndicatorSeriesError] = useState<string | null>(null);
   const [paramsSaving, setParamsSaving] = useState(false);
   const [paramsError, setParamsError] = useState<string | null>(null);
+  // AI 建议：`advice` 有值就渲染建议，`adviceError` 有值就只显示失败态，不留半截数据。
+  const [advice, setAdvice] = useState<InstrumentAdviceResponse | null>(null);
+  const [adviceError, setAdviceError] = useState<string | null>(null);
+  const [adviceRefreshing, setAdviceRefreshing] = useState(false);
+  const adviceRequestRef = useRef(0);
+  // 我的持仓：只读 `/api/positions/cards`，按当前标的挑一条。
+  const [positionCards, setPositionCards] = useState<PositionCard[] | null>(null);
+  const [positionsError, setPositionsError] = useState<string | null>(null);
+  // <1024 时 K 线默认收起；<640 的「⋯」菜单承载设提醒 / 发起回测。
+  const [chartOpen, setChartOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [addRuleSignal, setAddRuleSignal] = useState(0);
   const { quotes, liveness } = useQuoteStream(instId ? [instId] : []);
 
   // 指标参数的真源有两处：可选范围来自 `/api/indicators`，用户选过的值存在设置文档里。
@@ -653,6 +650,59 @@ export default function InstrumentDetailPage() {
     return () => window.clearTimeout(timer);
   }, [loading]);
 
+  /**
+   * 取一条 AI 建议。`force=true` 是「↻」：保留已显示的建议，只把按钮置为进行中；
+   * 失败时清掉旧数据并进入失败态，不把上一次的结果当成这一次的。
+   */
+  const loadAdvice = useCallback(
+    (force: boolean) => {
+      if (!instId) return;
+      const requestId = ++adviceRequestRef.current;
+      if (force) setAdviceRefreshing(true);
+      setAdviceError(null);
+      fetchInstrumentAdvice(instId, { bar, force })
+        .then((value) => {
+          if (requestId !== adviceRequestRef.current) return;
+          setAdvice(value);
+        })
+        .catch((reason: unknown) => {
+          if (requestId !== adviceRequestRef.current) return;
+          setAdvice(null);
+          setAdviceError(loadErrorMessage(reason));
+        })
+        .finally(() => {
+          if (requestId !== adviceRequestRef.current) return;
+          setAdviceRefreshing(false);
+        });
+    },
+    [instId, bar],
+  );
+
+  useEffect(() => {
+    setAdvice(null);
+    loadAdvice(false);
+  }, [loadAdvice]);
+
+  /** 我的持仓带：只读，取不到就按「无持仓」显示并给一行原因，不填 0。 */
+  useEffect(() => {
+    if (!instId) return;
+    let active = true;
+    setPositionCards(null);
+    setPositionsError(null);
+    fetchPositionCards("1d")
+      .then((value) => {
+        if (active) setPositionCards(value.items);
+      })
+      .catch((reason: unknown) => {
+        if (!active) return;
+        setPositionCards([]);
+        setPositionsError(loadErrorMessage(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, [instId]);
+
   const group = useMemo(() => {
     const current = watchlist?.items.find((item) => item.instrument.inst_id === instId);
     return current?.group ?? null;
@@ -780,6 +830,20 @@ export default function InstrumentDetailPage() {
       ? ""
       : preferredLaunchVersionId(launchVersions, recentLinkedVersionId);
   const canLaunch = linkedStrategies !== null && linkedStrategies.length > 0;
+  const benchmarkRow = correlations.find((row) => row.role === "benchmark") ?? null;
+  const benchmark =
+    benchmarkRow === null
+      ? null
+      : { instId: benchmarkRow.inst_id, coefficient: benchmarkRow.coefficient ?? null };
+  const positionCard =
+    positionCards?.find((card) => card.inst_id === instId) ?? null;
+  const positionsLoading = positionCards === null && positionsError === null;
+  const adviceState: AdviceCardState =
+    advice !== null
+      ? { kind: "ready", response: advice }
+      : adviceError !== null
+        ? { kind: "error", message: adviceError }
+        : { kind: "loading" };
 
   const handleLaunched = (batch: BacktestBatchResponse) => {
     setLaunchOpen(false);
@@ -954,42 +1018,66 @@ export default function InstrumentDetailPage() {
       ) : null}
 
       {analysis && instrument ? (
-        <div className="grid grid-cols-1 gap-6">
+        <div className="flex flex-col gap-3">
           <StreamNotice liveness={liveness} subject="最新价、标记价与指数价" />
-          <section className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight">
-                {instrument.product_key}
-                <span className="ml-1.5 text-sm font-normal text-muted-foreground">
-                  / {instrument.quote_currency}
-                </span>
+
+          {/* 头部：名称 + 价格 + 涨跌。<640 只留这三项，动作收进「⋯」菜单。 */}
+          <header className="flex min-h-14 min-w-0 flex-wrap items-center justify-between gap-3 sm:flex-nowrap">
+            <div className="flex min-w-0 items-baseline gap-2">
+              <h1 className="min-w-0 truncate text-sm font-semibold tracking-tight sm:text-base">
+                {instrument.inst_id}
               </h1>
-              <p className="mt-1 text-sm text-muted-foreground">
+              <span className="hidden whitespace-nowrap text-[11px] text-muted-foreground sm:inline">
                 {assetTypeLabel(instrument.asset_type)} · {instTypeLabel(instrument.inst_type)} ·
-                计价 {instrument.quote_currency} · <span className="font-mono">{instrument.inst_id}</span>
-              </p>
+                计价 {instrument.quote_currency}
+              </span>
+              <span className="whitespace-nowrap font-mono tabular-nums text-sm">
+                {livePrice ?? "尚未提供"}
+              </span>
+              {last ? (
+                <span
+                  title="涨跌幅来自 HTTP 分析快照；推送消息只提供价格"
+                  className={cn(
+                    "whitespace-nowrap font-mono tabular-nums text-xs",
+                    textTone(last.change_pct),
+                  )}
+                >
+                  {last.change == null ? PLACEHOLDER : priceChangeValue(last.change, last.price)}
+                  {last.change_pct == null ? "" : ` (${percentLabel(last.change_pct)})`}
+                </span>
+              ) : null}
+              <StreamTag liveness={liveness} />
             </div>
-            <div className="min-w-0 lg:justify-self-end">
-              <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span>最新价</span>
-                <StreamTag liveness={liveness} />
-              </p>
-              <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <p className="font-mono text-3xl font-semibold tabular-nums">
-                  {livePrice ?? "尚未提供"}
-                </p>
-                {last ? (
-                  <p
-                    title="涨跌幅来自 HTTP 分析快照；推送消息只提供价格"
-                    className={cn("text-sm font-medium", valueTone(last.change_pct))}
-                  >
-                    {last.change == null ? PLACEHOLDER : priceChangeValue(last.change, last.price)}
-                    {last.change_pct == null ? "" : ` (${percentLabel(last.change_pct)})`}
-                  </p>
-                ) : null}
-              </div>
+            <div className="hidden shrink-0 items-center gap-2 sm:flex">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setAddRuleSignal((value) => value + 1)}
+              >
+                设提醒
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={!canLaunch}
+                title={canLaunch ? "对当前标的发起回测" : "该标的还没有关联策略"}
+                onClick={() => setLaunchOpen(true)}
+              >
+                发起回测
+              </Button>
             </div>
-          </section>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground sm:hidden"
+              aria-label="更多操作"
+              onClick={() => setMenuOpen(true)}
+            >
+              ⋯
+            </Button>
+          </header>
 
           <QuoteFactsLine
             mark={liveMark}
@@ -997,149 +1085,144 @@ export default function InstrumentDetailPage() {
             updatedAt={liveAt ? formatBeijingTime(liveAt) : null}
             source={liveSource ? sourceLabel(liveSource) : null}
           />
-          <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs leading-5 text-muted-foreground">
-            <span className="font-medium text-foreground">数据覆盖</span>
-            {analysis.coverage.map((row) => (
-              <span key={row.bar} className="ml-2">
-                {BAR_LABELS[row.bar]}
-                {row.available && row.available_from && row.available_to
-                  ? ` ${formatBeijingTime(row.available_from, false)} 至 ${formatBeijingTime(
-                      row.available_to,
-                      false,
-                    )}，共 ${row.candle_count} 根`
-                  : ` ${row.unavailable_reason ?? NOT_SYNCED}`}
-                ；
-              </span>
-            ))}
-          </p>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1.4fr]">
-            <Card>
-              <CardContent className="py-4">
-                <p className="text-xs text-muted-foreground">近 20 根阻力</p>
-                <p className="mt-1 font-mono text-xl font-semibold">
-                  {numberLabel(levels?.high20)}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  距现价 {percentLabel(levels?.high_distance_pct ?? null)}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="py-4">
-                <p className="text-xs text-muted-foreground">近 20 根支撑</p>
-                <p className="mt-1 font-mono text-xl font-semibold">
-                  {numberLabel(levels?.low20)}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  距现价 {percentLabel(levels?.low_distance_pct ?? null)}
-                </p>
-              </CardContent>
-            </Card>
-            <Card className="sm:col-span-2 xl:col-span-1">
-              <CardContent className="py-4">
-                <p className="text-xs text-muted-foreground">关联资产 · 60 日相关系数</p>
-                {correlations.length === 0 ? (
-                  <p className="mt-1 text-sm text-muted-foreground">尚未生成</p>
-                ) : (
-                  <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1">
-                    {correlations.map((row) => (
-                      <span key={row.inst_id} className="text-xs text-muted-foreground">
-                        {row.inst_id}
-                        <b
-                          className={cn(
-                            "ml-1.5 font-mono text-sm font-medium",
-                            valueTone(row.coefficient),
-                          )}
-                        >
-                          {row.coefficient == null ? "样本不足" : numberLabel(row.coefficient)}
-                        </b>
-                      </span>
-                    ))}
-                  </div>
+          {/* 1. 我的持仓：全宽信息带，事实优先。 */}
+          <HoldingsBand
+            card={positionCard}
+            loading={positionsLoading}
+            error={positionsError}
+          />
+
+          {/* 2–6. K 线在左，AI 建议 / 异动提醒 / 最近提醒 / 分析指标在右。 */}
+          <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+            <div className="flex min-w-0 flex-col">
+              {/* <1024：K 线默认收起，同一个按钮双向切换文案与箭头。 */}
+              <button
+                type="button"
+                aria-expanded={chartOpen}
+                onClick={() => setChartOpen((open) => !open)}
+                className="flex w-full items-center justify-between rounded-lg border bg-card px-4 py-3 text-sm shadow-sm hover:bg-accent lg:hidden"
+              >
+                <span className="font-medium">{chartOpen ? "收起 K 线" : "查看 K 线"}</span>
+                <span className="whitespace-nowrap text-[11px] text-muted-foreground">
+                  {BAR_LABELS[bar]} · {candleCount} 根
+                  <span aria-hidden="true" className="ml-1">
+                    {chartOpen ? "▴" : "▾"}
+                  </span>
+                </span>
+              </button>
+
+              <Card
+                className={cn(
+                  "mt-3 lg:mt-0 lg:block lg:min-h-full",
+                  chartOpen ? "block" : "hidden",
                 )}
-              </CardContent>
-            </Card>
+                data-section="instrument-chart"
+              >
+                  <CardHeader className="pb-3">
+                    <div>
+                      <CardTitle>K 线与均线</CardTitle>
+                      <CardDescription>
+                        开高低收与成交量；均线、关键价位与缺口来自后端。
+                      </CardDescription>
+                    </div>
+                  </CardHeader>
+                  <CardContent>
+                    {currentCoverage && !currentCoverage.available ? (
+                      <p className="mb-3 rounded-md border border-amber-600/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+                        {BAR_LABELS[bar]}不可用：{currentCoverage.unavailable_reason ?? NOT_SYNCED}
+                      </p>
+                    ) : null}
+                    <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <i className="h-2 w-2 rounded-sm bg-emerald-600" aria-hidden="true" />
+                        上涨
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <i className="h-2 w-2 rounded-sm bg-rose-600" aria-hidden="true" />
+                        下跌
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <i className="h-0.5 w-4 bg-sky-500" aria-hidden="true" />
+                        MA20
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <i className="h-0.5 w-4 bg-amber-500" aria-hidden="true" />
+                        MA60
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <i className="h-2 w-1 bg-muted-foreground/70" aria-hidden="true" />
+                        成交量
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <i className="h-0.5 w-4 bg-muted-foreground" aria-hidden="true" />
+                        量MA20
+                      </span>
+                      {seriesByName(indicatorSeries ?? [], OVERLAY_INDICATOR) !== undefined ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <i className="h-0.5 w-4 bg-violet-500" aria-hidden="true" />
+                          {chartTitles[OVERLAY_INDICATOR] ?? "BOLL"}
+                        </span>
+                      ) : null}
+                    </div>
+                    <CandlestickChart
+                      data={candles ?? EMPTY_CANDLES}
+                      periods={periodSwitcher}
+                      summary={chartSummary}
+                      reference={{
+                        last: last?.price ?? null,
+                        high20: levels?.high20 ?? null,
+                        low20: levels?.low20 ?? null,
+                      }}
+                      volumeMa={volumeMa}
+                      seriesKey={`${instId}:${analysisBar ?? bar}`}
+                      indicators={chartIndicators}
+                      costPx={analysis.position_cost_px ?? null}
+                    />
+                    {indicatorSeriesError ? (
+                      <p role="alert" className="mt-2 text-xs text-destructive">
+                        副图指标加载失败：{indicatorSeriesError}
+                      </p>
+                    ) : null}
+                    <div className="mt-3">
+                      <IndicatorParamsForm
+                        catalog={indicatorCatalog ?? []}
+                        params={chartParams}
+                        saving={paramsSaving}
+                        error={paramsError}
+                        onApply={applyIndicatorParams}
+                      />
+                    </div>
+                    </CardContent>
+              </Card>
+            </div>
+            <div className="flex min-w-0 flex-col gap-3">
+
+              <AdviceCard
+                state={adviceState}
+                refreshing={adviceRefreshing}
+                positionCost={positionCard?.avg_px ?? null}
+                onRefresh={() => loadAdvice(true)}
+              />
+              <InstrumentNotifyRulesCard instId={instId} addSignal={addRuleSignal} />
+              <InstrumentAlertsCard instId={instId} />
+              <AnalysisMetricsCard
+                indicators={indicators ?? null}
+                levels={levels ?? null}
+                changePct={last?.change_pct ?? null}
+                benchmark={benchmark}
+                barLabel={BAR_LABELS[bar]}
+                candleCount={candleCount}
+              />
+              <ReadingsCard readings={indicators?.readings ?? null} />
+            </div>
           </div>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <div>
-                <CardTitle>K 线与均线</CardTitle>
-                <CardDescription>开高低收与成交量；均线、关键价位与缺口来自后端。</CardDescription>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {currentCoverage && !currentCoverage.available ? (
-                <p className="mb-3 rounded-md border border-amber-600/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-                  {BAR_LABELS[bar]}不可用：{currentCoverage.unavailable_reason ?? NOT_SYNCED}
-                </p>
-              ) : null}
-              <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <i className="h-2 w-2 rounded-sm bg-emerald-600" aria-hidden="true" />
-                  上涨
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <i className="h-2 w-2 rounded-sm bg-rose-600" aria-hidden="true" />
-                  下跌
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <i className="h-0.5 w-4 bg-sky-500" aria-hidden="true" />
-                  MA20
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <i className="h-0.5 w-4 bg-amber-500" aria-hidden="true" />
-                  MA60
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <i className="h-2 w-1 bg-muted-foreground/70" aria-hidden="true" />
-                  成交量
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <i className="h-0.5 w-4 bg-muted-foreground" aria-hidden="true" />
-                  量MA20
-                </span>
-                {seriesByName(indicatorSeries ?? [], OVERLAY_INDICATOR) !== undefined ? (
-                  <span className="inline-flex items-center gap-1.5">
-                    <i className="h-0.5 w-4 bg-violet-500" aria-hidden="true" />
-                    {chartTitles[OVERLAY_INDICATOR] ?? "BOLL"}
-                  </span>
-                ) : null}
-              </div>
-              <CandlestickChart
-                data={candles ?? EMPTY_CANDLES}
-                periods={periodSwitcher}
-                summary={chartSummary}
-                reference={{
-                  last: last?.price ?? null,
-                  high20: levels?.high20 ?? null,
-                  low20: levels?.low20 ?? null,
-                }}
-                volumeMa={volumeMa}
-                seriesKey={`${instId}:${analysisBar ?? bar}`}
-                indicators={chartIndicators}
-                costPx={analysis.position_cost_px ?? null}
-              />
-              {indicatorSeriesError ? (
-                <p role="alert" className="mt-2 text-xs text-destructive">
-                  副图指标加载失败：{indicatorSeriesError}
-                </p>
-              ) : null}
-              <div className="mt-3">
-                <IndicatorParamsForm
-                  catalog={indicatorCatalog ?? []}
-                  params={chartParams}
-                  saving={paramsSaving}
-                  error={paramsError}
-                  onApply={applyIndicatorParams}
-                />
-              </div>
-            </CardContent>
-          </Card>
-
           {indicators ? (
-            <section className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3" aria-label="指标">
+            <section
+              className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3"
+              aria-label="指标明细"
+            >
               <TrendCard indicators={indicators} />
               <MomentumCard indicators={indicators} />
               <VolatilityCard indicators={indicators} />
@@ -1147,44 +1230,6 @@ export default function InstrumentDetailPage() {
               <RelativeStrengthCard indicators={indicators} />
             </section>
           ) : null}
-
-          <Card>
-            <CardHeader className="pb-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <CardTitle>读数</CardTitle>
-                  <CardDescription>由后端按指标数值生成，不含买卖建议。</CardDescription>
-                </div>
-                <span className="text-xs text-muted-foreground">
-                  {indicators ? `${indicators.readings.length} 条` : "未生成"}
-                </span>
-              </div>
-            </CardHeader>
-            <CardContent className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-              <div className="space-y-3">
-                {indicators && indicators.readings.length > 0 ? (
-                  indicators.readings.map((sentence) => (
-                    <p key={sentence} className="text-sm leading-7 text-foreground/85">
-                      {sentence}
-                    </p>
-                  ))
-                ) : (
-                  <p className="text-sm text-muted-foreground">未生成</p>
-                )}
-              </div>
-              <dl>
-                <Fact label="近 20 根最高" value={numberLabel(levels?.high20)} />
-                <Fact label="近 20 根最低" value={numberLabel(levels?.low20)} />
-                <Fact label="20 日均量" value={numberLabel(indicators?.volume.average20)} />
-                <Fact
-                  label="与基准相关"
-                  value={numberLabel(
-                    correlations.find((row) => row.role === "benchmark")?.coefficient,
-                  )}
-                />
-              </dl>
-            </CardContent>
-          </Card>
 
           <Card>
             <CardHeader className="pb-3">
@@ -1331,10 +1376,6 @@ export default function InstrumentDetailPage() {
             </CardContent>
           </Card>
 
-          <InstrumentNotifyRulesCard instId={instId} />
-
-          <InstrumentAlertsCard instId={instId} />
-
           <Card>
             <CardHeader className="pb-3">
               <CardTitle>数据覆盖</CardTitle>
@@ -1363,6 +1404,51 @@ export default function InstrumentDetailPage() {
               </div>
             </CardContent>
           </Card>
+
+          {/* <640 的动作菜单：头部按钮收进这里，用同一个 Dialog 组件。 */}
+          <Dialog
+            open={menuOpen}
+            title="更多操作"
+            description="窄屏下头部只留名称、价格与涨跌，这两个动作放在这里。"
+            onClose={() => setMenuOpen(false)}
+            footer={
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  取消
+                </Button>
+              </div>
+            }
+          >
+            <div className="flex flex-col gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setAddRuleSignal((value) => value + 1);
+                }}
+              >
+                设提醒
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={!canLaunch}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setLaunchOpen(true);
+                }}
+              >
+                发起回测
+              </Button>
+            </div>
+          </Dialog>
         </div>
       ) : null}
     </>

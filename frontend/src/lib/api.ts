@@ -42,6 +42,13 @@ export type InstrumentAnalysisLinkedBacktest =
   InstrumentAnalysisResponse["linked_strategies"][number];
 export type InstrumentAnalysisCoverage = InstrumentAnalysisResponse["coverage"][number];
 export type InstrumentAnalysisBar = InstrumentAnalysisResponse["bar"];
+export type AdviceAction = components["schemas"]["AdvicePayload"]["action"];
+export type AdviceEntryStatus = components["schemas"]["InstrumentAdviceResponse"]["entry_status"];
+export type AdviceSentiment = NonNullable<components["schemas"]["AdvicePayload"]["sentiment"]>;
+export type AdvicePayload = components["schemas"]["AdvicePayload"];
+export type AdviceNewsRef = components["schemas"]["AdviceNewsRefItem"];
+export type AdviceContext = components["schemas"]["AdviceContextPayload"];
+export type InstrumentAdviceResponse = components["schemas"]["InstrumentAdviceResponse"];
 export type InstrumentSyncRequest = components["schemas"]["InstrumentSyncRequest"];
 export type InstrumentSyncResponse = components["schemas"]["InstrumentSyncResponse"];
 export type IndicatorCatalogResponse = components["schemas"]["IndicatorCatalogResponse"];
@@ -278,6 +285,21 @@ export function fetchInstrumentAnalysis(
   const query = new URLSearchParams({ bar });
   return request<InstrumentAnalysisResponse>(
     `/instruments/${encodeURIComponent(instId)}/analysis?${query.toString()}`,
+  );
+}
+
+/**
+ * 取一条 AI 分析建议。`force=false` 命中服务端缓存时不调模型；
+ * `force=true` 才重新分析，页面上的「↻」用后者。
+ */
+export function fetchInstrumentAdvice(
+  instId: string,
+  body: { bar?: InstrumentAnalysisBar; force?: boolean } = {},
+): Promise<InstrumentAdviceResponse> {
+  return send<InstrumentAdviceResponse>(
+    `/instruments/${encodeURIComponent(instId)}/advice`,
+    "POST",
+    { bar: body.bar ?? "1d", force: body.force ?? false },
   );
 }
 

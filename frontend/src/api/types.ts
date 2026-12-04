@@ -5909,7 +5909,8 @@ export interface components {
          *           "title": "ASTS 与运营商达成新协议",
          *           "url": "example.com/news/asts-deal"
          *         }
-         *       ]
+         *       ],
+         *       "risk_reward": "1.63"
          *     }
          */
         InstrumentAdviceResponse: {
@@ -5934,6 +5935,8 @@ export interface components {
             model: string;
             /** News Refs */
             news_refs: components["schemas"]["AdviceNewsRefItem"][];
+            /** Risk Reward */
+            risk_reward?: string | null;
         };
         /**
          * InstrumentAnalysisResponse

@@ -37,6 +37,7 @@ from app.db import session_scope
 from app.settings.model import SettingsRow
 
 __all__ = [
+    "DEFAULT_AGENT",
     "DEFAULT_BACKTEST",
     "DEFAULT_COSTS",
     "DEFAULT_DATA_SOURCES",
@@ -171,6 +172,23 @@ DEFAULT_NOTIFY_RULES: dict[str, Any] = {
     "templates": [],
     "overrides": {},
 }
+# Agent 模型端点（MKACG-1040）：地址、模型、并发上限、超时、重试次数与退避底数。
+# 地址与模型留空表示「用环境变量里的值」——`AGENT_BASE_URL` / `AGENT_MODEL` 由部署侧
+# 注入，代码里不写死某个供应商的模型名。密钥不在这份文档里，只在环境变量。
+DEFAULT_AGENT: dict[str, Any] = {
+    "base_url": "",
+    "model": "",
+    "max_concurrency": 8,
+    "timeout_seconds": 60.0,
+    "max_retries": 2,
+    "retry_backoff_seconds": 0.5,
+}
+
+# Agent 分组的数值区间：写入校验（接口契约）与读取收紧共用这一份，避免两处各写一遍。
+AGENT_MAX_CONCURRENCY_RANGE = (1, 32)
+AGENT_TIMEOUT_SECONDS_RANGE = (1.0, 600.0)
+AGENT_MAX_RETRIES_RANGE = (0, 5)
+AGENT_RETRY_BACKOFF_SECONDS_RANGE = (0.1, 30.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +208,7 @@ class SettingsRecord:
     data_sources: Mapping[str, Any]
     notifications: Mapping[str, Any]
     notify_rules: Mapping[str, Any]
+    agent: Mapping[str, Any]
     api_configured: bool
     api_key_masked: str | None
     api_key: str | None
@@ -206,6 +225,7 @@ class SettingsRecord:
             "data_sources",
             "notifications",
             "notify_rules",
+            "agent",
         ):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         if self.updated_at.tzinfo is None:
@@ -570,6 +590,56 @@ def _nested_text(group: Any, key: str) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _bounded_int(value: Any, default: int, bounds: tuple[int, int]) -> int:
+    """整数取值收紧到区间内；类型不对（含 `bool`）时给默认值。"""
+
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return min(max(value, bounds[0]), bounds[1])
+
+
+def _bounded_float(value: Any, default: float, bounds: tuple[float, float]) -> float:
+    """浮点取值收紧到区间内；类型不对（含 `bool`）时给默认值。"""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return min(max(float(value), bounds[0]), bounds[1])
+
+
+def _agent_view(value: Mapping[str, Any]) -> dict[str, Any]:
+    """收紧 Agent 分组：文本去空白、地址去尾部斜杠、数值越界退回默认值。
+
+    写入路径已按接口契约校验过类型与区间（`app.api.schemas.agent`）；这里再兜一次是
+    为了容忍旧行与手工改库留下的坏值——「并发 0」「超时 -1」读出来是没法用的配置，
+    前端只能显示，不该由它猜该用多少。地址留空表示用环境变量里的值。
+    """
+
+    return {
+        "base_url": _nested_text(value, "base_url").rstrip("/"),
+        "model": _nested_text(value, "model"),
+        "max_concurrency": _bounded_int(
+            value.get("max_concurrency"),
+            DEFAULT_AGENT["max_concurrency"],
+            AGENT_MAX_CONCURRENCY_RANGE,
+        ),
+        "timeout_seconds": _bounded_float(
+            value.get("timeout_seconds"),
+            DEFAULT_AGENT["timeout_seconds"],
+            AGENT_TIMEOUT_SECONDS_RANGE,
+        ),
+        "max_retries": _bounded_int(
+            value.get("max_retries"),
+            DEFAULT_AGENT["max_retries"],
+            AGENT_MAX_RETRIES_RANGE,
+        ),
+        "retry_backoff_seconds": _bounded_float(
+            value.get("retry_backoff_seconds"),
+            DEFAULT_AGENT["retry_backoff_seconds"],
+            AGENT_RETRY_BACKOFF_SECONDS_RANGE,
+        ),
+    }
+
+
 def _default_row(moment: datetime) -> SettingsRow:
     return SettingsRow(
         id=SETTINGS_ID,
@@ -582,6 +652,7 @@ def _default_row(moment: datetime) -> SettingsRow:
         data_sources=_dump(DEFAULT_DATA_SOURCES),
         notifications=_dump(DEFAULT_NOTIFICATIONS),
         notify_rules=_dump(DEFAULT_NOTIFY_RULES),
+        agent=_dump(DEFAULT_AGENT),
         okx_api_key=None,
         updated_at=moment,
     )
@@ -600,6 +671,7 @@ def _record(row: SettingsRow) -> SettingsRecord:
         data_sources=_data_sources_view(_parse("data_sources", row.data_sources)),
         notifications=_notifications_view(_parse("notifications", row.notifications)),
         notify_rules=_notify_rules_view(_parse("notify_rules", row.notify_rules)),
+        agent=_agent_view(_parse("agent", row.agent)),
         api_configured=bool(api_key),
         api_key_masked=MASKED_API_KEY if api_key else None,
         api_key=api_key,
@@ -636,6 +708,7 @@ def save_settings(
     data_sources: Mapping[str, Any] | None = None,
     notifications: Mapping[str, Any] | None = None,
     notify_rules: Mapping[str, Any] | None = None,
+    agent: Mapping[str, Any] | None = None,
     subscribed_instruments: Sequence[str] | None = None,
     api_key: str | None = None,
     clock: Clock | None = None,
@@ -673,6 +746,9 @@ def save_settings(
             row.data_sources = _dump(current)
         if notify_rules is not None:
             row.notify_rules = _dump(_notify_rules_view(notify_rules))
+        if agent is not None:
+            current_agent = _agent_view(_parse("agent", row.agent))
+            row.agent = _dump(_agent_view({**current_agent, **agent}))
         if notifications is not None:
             current = _notifications_view(_parse("notifications", row.notifications))
             merged = {**current, **notifications}

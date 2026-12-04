@@ -3,7 +3,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { describe, expect, it } from "vitest";
 
-import type { DeliveryItem, SettingsResponse, SystemHealthResponse } from "../../lib/api";
+import type {
+  AgentConfigResponse,
+  DeliveryItem,
+  SettingsResponse,
+  SystemHealthResponse,
+} from "../../lib/api";
+import { toAgentConfigDraft } from "../../lib/agent-config";
 import { toSettingsDraft } from "../../lib/settings-draft";
 import { SettingsView, type SettingsViewProps } from "../settings";
 
@@ -37,6 +43,13 @@ const SETTINGS: SettingsResponse = {
       provider: "yahoo",
       symbols: ["SPY", "QQQ"],
       scheduler: { minute: "1m" },
+    },
+    // 新闻数据源（MKACG-1044）：只读视图，页面上不编辑，但契约要求它在响应里。
+    news: {
+      scheduler: { minute: "10m" },
+      backoff: { empty_rounds: 3, minute: "30m" },
+      retention_days: 7,
+      aliases: { "XAAPL-USDT": ["Apple", "AAPL"] },
     },
   },
   notifications: {
@@ -114,6 +127,16 @@ const HEALTH: SystemHealthResponse = {
   ],
 };
 
+const AGENT_CONFIG: AgentConfigResponse = {
+  base_url: "https://models.example.invalid/v1",
+  model: "group/flash",
+  max_concurrency: 8,
+  timeout_seconds: 60,
+  max_retries: 2,
+  retry_backoff_seconds: 0.5,
+  api_key_configured: true,
+};
+
 function props(overrides: Partial<SettingsViewProps> = {}): SettingsViewProps {
   return {
     settings: SETTINGS,
@@ -127,6 +150,12 @@ function props(overrides: Partial<SettingsViewProps> = {}): SettingsViewProps {
     deliveriesLoading: false,
     deliveriesError: null,
     testingChannel: null,
+    agentConfig: AGENT_CONFIG,
+    agentDraft: toAgentConfigDraft(AGENT_CONFIG),
+    agentBusy: false,
+    agentTest: null,
+    agentNotice: null,
+    agentError: null,
     busy: false,
     error: null,
     notice: null,
@@ -140,6 +169,9 @@ function props(overrides: Partial<SettingsViewProps> = {}): SettingsViewProps {
     onRefreshDeliveries: () => undefined,
     onTestChannel: () => undefined,
     onRequestNotificationPermission: () => undefined,
+    onAgentDraftChange: () => undefined,
+    onSaveAgent: () => undefined,
+    onTestAgent: () => undefined,
     ...overrides,
   };
 }
@@ -369,5 +401,48 @@ describe("设置页", () => {
   it("草稿与已保存值一致时不显示测试发送的提示", () => {
     const html = render();
     expect(html).not.toContain("测试发送只用已保存的");
+  });
+});
+
+describe("Agent 模型区块", () => {
+  it("显示地址与模型，密钥只显示「已配置」而不是内容", () => {
+    const html = render();
+
+    // 只看 Agent 这一块：页面其余部分（OKX 密钥卡）本来就有掩码值。
+    const start = html.indexOf("Agent 模型");
+    // 页头标题里也有「密钥状态」四个字，所以从 Agent 区块之后再找下一张卡。
+    const section = html.slice(start, html.indexOf("密钥状态", start));
+    expect(section).not.toBe("");
+    expect(section).toContain("https://models.example.invalid/v1");
+    expect(section).toContain("group/flash");
+    expect(section).toContain("已配置");
+    // 页面只拿到布尔值：这一块里没有掩码，也没有任何密钥样式的字符串。
+    expect(section).not.toContain("********");
+    expect(section).not.toContain("api_key");
+  });
+
+  it("没有配置密钥时显示「未配置」", () => {
+    const html = render({ agentConfig: { ...AGENT_CONFIG, api_key_configured: false } });
+
+    expect(html).toContain("未配置");
+  });
+
+  it("自测结果按成败给出可读文案", () => {
+    const ok = render({
+      agentTest: { ok: true, model: "group/flash", elapsed_ms: 5187, reply: "OK", error: null },
+    });
+    expect(ok).toContain("连接正常：group/flash");
+
+    const failed = render({
+      agentTest: { ok: false, model: "", elapsed_ms: 0, reply: null, error: "认证失败" },
+    });
+    expect(failed).toContain("连接失败：认证失败");
+  });
+
+  it("保存与测试按钮都在区块里", () => {
+    const html = render();
+
+    expect(html).toContain("保存 Agent 配置");
+    expect(html).toContain("测试连接");
   });
 });

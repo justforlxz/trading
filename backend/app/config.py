@@ -118,6 +118,13 @@ class Settings(BaseSettings):
     # Telegram 机器人接口地址。字面量 URL 只允许出现在本文件，通道从配置读。
     telegram_api_base: str = "https://api.telegram.org"
 
+    # Agent 模型端点（OpenAI 兼容）。地址与模型允许在设置文档的 `agent` 分组里覆盖，
+    # 这里只提供未覆盖时的取值；密钥**只**经环境变量注入，不落库、不回显、不进日志。
+    # 三者默认都留空：`group/flash` 是外部配置给的值，不是代码里的默认值。
+    agent_base_url: str = ""
+    agent_model: str = ""
+    agent_api_key: str = ""
+
     @property
     def ws_private_url(self) -> str:
         """私有 WebSocket 地址：显式覆盖优先，否则按模拟盘/实盘选择。"""

@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from app.api.contract import contract_router
 from app.api.health import router as health_router
+from app.api.routes.agent import agent_router
 from app.api.routes.ai import ai_router
 from app.api.routes.alerts import alerts_router
 from app.api.routes.approval import approval_router
@@ -51,5 +52,6 @@ def include_routers(app: FastAPI) -> None:
     app.include_router(positions_router, prefix="/api")
     app.include_router(risk_exposure_router, prefix="/api")
     app.include_router(settings_router, prefix="/api")
+    app.include_router(agent_router, prefix="/api")
     app.include_router(stream_router, prefix="/api")
     app.include_router(contract_router, prefix="/api")

@@ -37,5 +37,8 @@ class SettingsRow(Base):
     # 自选异动规则（`settings.notify_rules`）：全局模板 + 个股覆盖 + ATR 自动阈值。
     # 形状与取值由 `app.alerts` 校验，本列只存那份 JSON 文档。
     notify_rules: Mapped[str] = mapped_column(Text, nullable=False)
+    # Agent 模型端点（`settings.agent`）：地址、模型、并发上限、超时、重试次数与退避
+    # 底数。密钥不在这列，也不在整张表里——它只经环境变量注入。
+    agent: Mapped[str] = mapped_column(Text, nullable=False)
     okx_api_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)

@@ -99,6 +99,9 @@ export type BacktestMetrics = components["schemas"]["BacktestMetrics"];
 export type CandleBackfillPlan = components["schemas"]["CandleBackfillPlan"];
 export type CandleBackfillInstrument = CandleBackfillPlan["items"][number];
 export type CandleBackfillRequest = components["schemas"]["CandleBackfillRequest"];
+export type AgentConfigResponse = components["schemas"]["AgentConfigResponse"];
+export type AgentConfigUpdate = components["schemas"]["AgentConfigUpdate"];
+export type AgentConfigTestResponse = components["schemas"]["AgentConfigTestResponse"];
 export type SettingsResponse = components["schemas"]["SettingsResponse"];
 export type SettingsUpdateRequest = components["schemas"]["SettingsUpdateRequest"];
 export type DisplaySettings = SettingsResponse["display"];
@@ -558,6 +561,23 @@ export function fetchActivity(
   query.set("limit", String(limit));
   if (cursor !== undefined && cursor !== "") query.set("cursor", cursor);
   return request<ActivityListResponse>(`/activity?${query.toString()}`);
+}
+
+/**
+ * Agent 端点：地址、模型与并发/超时/重试参数；密钥只报「是否已配置」，不回显。
+ * 它是独立资源，不参与设置文档的读写。
+ */
+export function fetchAgentConfig(): Promise<AgentConfigResponse> {
+  return request<AgentConfigResponse>("/agent-config");
+}
+
+export function updateAgentConfig(body: AgentConfigUpdate): Promise<AgentConfigResponse> {
+  return send<AgentConfigResponse>("/agent-config", "PUT", body);
+}
+
+/** 连通性自测：服务端用同一套客户端发一句固定 prompt，返回耗时与成败。 */
+export function testAgentConfig(): Promise<AgentConfigTestResponse> {
+  return request<AgentConfigTestResponse>("/agent-config/test", { method: "POST" });
 }
 
 /** 设置文档：显示偏好、风险默认值、自动执行开关、数据源与凭证状态。API Key 只写不读。 */

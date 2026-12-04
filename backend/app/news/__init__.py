@@ -19,12 +19,15 @@
 from app.news.config import resolve_config
 from app.news.model import NewsInstrumentRow, NewsItemRow
 from app.news.service import NewsRoundResult, news_status, reset_runtime, runtime, sync
+from app.news.store import NewsItem, recent_for_instrument
 
 __all__ = [
     "NewsInstrumentRow",
+    "NewsItem",
     "NewsItemRow",
     "NewsRoundResult",
     "news_status",
+    "recent_for_instrument",
     "reset_runtime",
     "resolve_config",
     "runtime",

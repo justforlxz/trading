@@ -74,12 +74,24 @@ INFRA: frozenset[str] = frozenset({"config", "core"})
 ALLOWED_DEPS: dict[str, frozenset[str]] = {
     # 活动只追加事件行，不反过来依赖写活动的业务模块。
     "activity": frozenset({"db"}),
-    # Agent（MKACG-1040 / 1041 / 1042）：地址、模型与提示词模板存在设置文档的 `agent` 分组里；
-    # 模板渲染要算 ATR / MA / RSI / MACD 与布林带，必须复用 `indicators` 的同一份实现；
-    # 预览与逐根生成要读已落库的 K 线与标的元信息，因此只读 `market` / `instrument`；
-    # 逐根决策落 `agent_decisions`（`db`）。它不写行情表，也不反向依赖接口层与调度层
-    # （队列与并发在 `app.jobs` 装配）。
-    "agent": frozenset({"shared", "db", "settings", "indicators", "market", "instrument"}),
+    # Agent（MKACG-1040 / 1041 / 1042 / 1045）：地址、模型与提示词模板存在设置文档的
+    # `agent` 分组里；模板渲染要算 ATR / MA / RSI / MACD 与布林带，必须复用 `indicators`
+    # 的同一份实现；预览与逐根生成要读已落库的 K 线与标的元信息，因此只读 `market` /
+    # `instrument`；逐根决策落 `agent_decisions`。AI 分析（1045）还要读最近新闻
+    # （`news`）、当前持仓（`positions`）并落库 `instrument_advices`。它不写行情表，
+    # 也不反向依赖接口层与调度层（队列与并发在 `app.jobs` 装配）。
+    "agent": frozenset(
+        {
+            "shared",
+            "db",
+            "settings",
+            "indicators",
+            "market",
+            "instrument",
+            "news",
+            "positions",
+        }
+    ),
     # 提醒扫描读取自选、持仓、指标与风险结果，只写提醒与活动表。大盘异动要看 10Y 与
     # 2Y→10Y 利差的日结值，因此还要读宏观域的只读读数（只读，不触发抓取）。自选异动
     # 规则（MKACG-1028）存在设置文档里，扫描读那份规则表；写入仍由接口层调本域的校验

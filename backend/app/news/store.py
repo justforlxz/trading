@@ -30,11 +30,13 @@ from app.news.model import NewsInstrumentRow, NewsItemRow
 
 __all__ = [
     "NewsCandidate",
+    "NewsItem",
     "NewsMatch",
     "count_items",
     "item_count_for",
     "new_id",
     "prune_expired",
+    "recent_for_instrument",
     "save_candidates",
 ]
 
@@ -181,3 +183,48 @@ def item_count_for(inst_id: str) -> int:
     )
     with session_scope() as session:
         return session.execute(statement).scalar_one()
+
+
+@dataclass(frozen=True, slots=True)
+class NewsItem:
+    """一条可展示的新闻；AI 分析的提示词与响应明细都用这个形状。
+
+    只带标题、URL 与发布日期：正文留在原文里由用户点开看，不进提示词。
+    """
+
+    id: str
+    title: str
+    url: str
+    published_at: datetime | None
+
+
+def recent_for_instrument(inst_id: str, *, limit: int = 5) -> tuple[NewsItem, ...]:
+    """某个标的最近关联的新闻，按发布时间倒序（没有发布时间的排在最后）。
+
+    同一篇文章被同一标的的多个关键词命中时关联表里是多行，这里按新闻去重——提示词里
+    的编号对应的是「一条新闻」，不是「一次命中」。
+    """
+
+    if limit < 1:
+        raise ValueError(f"条数必须是正整数，收到 {limit!r}")
+    statement = (
+        select(NewsItemRow)
+        .join(NewsInstrumentRow, NewsInstrumentRow.news_id == NewsItemRow.id)
+        .where(NewsInstrumentRow.inst_id == inst_id)
+        .distinct()
+        .order_by(
+            NewsItemRow.published_at.desc().nullslast(),
+            NewsItemRow.fetched_at.desc(),
+        )
+        .limit(limit)
+    )
+    with session_scope() as session:
+        return tuple(
+            NewsItem(
+                id=row.id,
+                title=row.title,
+                url=row.url_canonical,
+                published_at=row.published_at,
+            )
+            for row in session.scalars(statement)
+        )

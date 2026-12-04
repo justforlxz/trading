@@ -12,9 +12,22 @@
   （`agent_decisions`），带 `prompt_hash` 缓存、断点续跑与失败降级。并行的装配（守护
   线程队列与并发上限）在 `app.jobs`。
 
+- **AI 分析**：把某个标的的行情、指标、持仓与最近新闻拼成提示词，调模型拿回一条
+  结构化建议，由服务端判定 `entry_status` 并落库（`instrument_advices`）；同一
+  `prompt_hash` 命中缓存时不调模型。
+
 回测接入（策略类别 `agent`、逐根止盈止损）不在本域，属于后续节点。
 """
 
+from app.agent.advice import (
+    ENTRY_ABOVE,
+    ENTRY_BELOW,
+    ENTRY_IN_RANGE,
+    ENTRY_UNKNOWN,
+    InstrumentAdvice,
+    entry_status,
+    generate_advice,
+)
 from app.agent.client import AgentChatError, OpenAiCompatibleProvider
 from app.agent.decisions import (
     DECISION_STATUSES,
@@ -31,7 +44,7 @@ from app.agent.generate import (
     plan_generation,
     run_instrument,
 )
-from app.agent.model import AgentDecisionRow
+from app.agent.model import AgentDecisionRow, InstrumentAdviceRow
 from app.agent.position import DEFAULT_EQUITY, VirtualPosition, advance_position
 from app.agent.preview import (
     PromptPreview,
@@ -56,11 +69,13 @@ from app.agent.prompt import (
     prompt_hash,
     render_template,
 )
-from app.agent.response import AgentDecision, validate_response
+from app.agent.response import AgentDecision, validate_advice, validate_response
 from app.agent.service import (
     AgentConfig,
     AgentTestResult,
+    ChatExchange,
     chat_completion,
+    chat_exchange,
     load_agent_config,
     save_agent_config,
     test_connection,
@@ -73,6 +88,10 @@ __all__ = [
     "DEFAULT_BARS_COUNT",
     "DEFAULT_EQUITY",
     "DEFAULT_TEMPLATE",
+    "ENTRY_ABOVE",
+    "ENTRY_BELOW",
+    "ENTRY_IN_RANGE",
+    "ENTRY_UNKNOWN",
     "VARIABLE_NAMES",
     "AgentChatError",
     "AgentConfig",
@@ -82,9 +101,12 @@ __all__ = [
     "AgentTestResult",
     "BarOutcome",
     "Chat",
+    "ChatExchange",
     "DecisionRecord",
     "GenerationPlan",
     "GenerationPlanItem",
+    "InstrumentAdvice",
+    "InstrumentAdviceRow",
     "InstrumentMeta",
     "InstrumentOutcome",
     "OpenAiCompatibleProvider",
@@ -95,6 +117,9 @@ __all__ = [
     "advance_position",
     "build_variables",
     "chat_completion",
+    "chat_exchange",
+    "entry_status",
+    "generate_advice",
     "get_template",
     "list_decisions",
     "list_templates",
@@ -110,5 +135,6 @@ __all__ = [
     "save_decision",
     "save_template",
     "test_connection",
+    "validate_advice",
     "validate_response",
 ]

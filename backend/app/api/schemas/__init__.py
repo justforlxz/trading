@@ -5,6 +5,9 @@ fixture 与前端类型都由 `contracts/openapi.json` 生成，不从这里手�
 """
 
 from app.api.schemas.agent import (
+    AdviceContextPayload,
+    AdviceNewsRefItem,
+    AdvicePayload,
     AgentConfigResponse,
     AgentConfigTestResponse,
     AgentConfigUpdate,
@@ -17,6 +20,8 @@ from app.api.schemas.agent import (
     AgentTemplatePreviewRequest,
     AgentTemplatePreviewResponse,
     AgentTemplateUpdate,
+    InstrumentAdviceRequest,
+    InstrumentAdviceResponse,
 )
 from app.api.schemas.alerts import (
     ActivityItem,
@@ -336,6 +341,9 @@ __all__ = [
     "AccountSyncResponse",
     "ActivityItem",
     "ActivityListResponse",
+    "AdviceContextPayload",
+    "AdviceNewsRefItem",
+    "AdvicePayload",
     "AgentConfigResponse",
     "AgentConfigTestResponse",
     "AgentConfigUpdate",
@@ -468,6 +476,8 @@ __all__ = [
     "IndicatorPoint",
     "IndicatorSeries",
     "IndicatorSeriesResponse",
+    "InstrumentAdviceRequest",
+    "InstrumentAdviceResponse",
     "InstrumentAnalysisResponse",
     "InstrumentDetailResponse",
     "InstrumentInfo",

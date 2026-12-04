@@ -40,6 +40,7 @@ __all__ = [
     "PromptPreview",
     "get_template",
     "list_templates",
+    "load_window",
     "render_preview",
     "save_template",
 ]
@@ -139,7 +140,7 @@ def render_preview(
     instrument = get_instrument(inst_id)
     if instrument is None:
         raise NotFound(f"未找到标的 {inst_id}")
-    bars = _load_window(instrument, canonical, moment, template.bars_count)
+    bars = load_window(instrument, canonical, moment, template.bars_count)
     fetch_ms = _elapsed_ms(started)
 
     started = time.perf_counter()
@@ -193,7 +194,7 @@ def _template_in(settings: SettingsRecord, template_id: str) -> AgentTemplate:
     return _pick(_templates_of(settings), template_id)
 
 
-def _load_window(
+def load_window(
     instrument: Instrument,
     bar: str,
     as_of: datetime,

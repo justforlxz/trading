@@ -15,7 +15,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agent import BARS_COUNT_RANGE, DEFAULT_BARS_COUNT
+from app.agent import BARS_COUNT_RANGE, DEFAULT_BARS_COUNT, DEFAULT_TEMPLATE
 from app.api.schemas.common import Bar, DecimalString, UtcDatetime
 from app.settings import (
     AGENT_BATCH_BAR_LIMIT_RANGE,
@@ -26,6 +26,9 @@ from app.settings import (
 )
 
 __all__ = [
+    "AdviceContextPayload",
+    "AdviceNewsRefItem",
+    "AdvicePayload",
     "AgentConfigResponse",
     "AgentConfigTestResponse",
     "AgentConfigUpdate",
@@ -38,6 +41,8 @@ __all__ = [
     "AgentTemplatePreviewRequest",
     "AgentTemplatePreviewResponse",
     "AgentTemplateUpdate",
+    "InstrumentAdviceRequest",
+    "InstrumentAdviceResponse",
 ]
 
 
@@ -474,3 +479,139 @@ class AgentDecisionProgress(BaseModel):
     finished_at: UtcDatetime | None = None
 
     model_config = ConfigDict(json_schema_extra={"examples": [_PROGRESS_EXAMPLE]})
+
+
+# ---------------------------------------------------------------- AI 分析建议
+
+#: 建议里的动作白名单；与 `app.agent.response.ADVICE_ACTIONS` 同值。
+AdviceAction = Literal["open_long", "open_short", "add", "reduce", "close", "hold"]
+#: `entry_status` 由服务端算：`unknown` 只在模型没给入场区间时出现。
+AdviceEntryStatus = Literal["above", "in_range", "below", "unknown"]
+#: 情绪三态；没有新闻时为空。
+AdviceSentiment = Literal["bullish", "neutral", "bearish"]
+
+_ADVICE_EXAMPLE = {
+    "action": "open_long",
+    "confidence": "0.62",
+    "entry_low": "29.4",
+    "entry_high": "30.3",
+    "stop_price": "27",
+    "target_price": "34.5",
+    "sentiment": "bullish",
+    "sentiment_score": "0.35",
+    "reasons": [
+        "价格站上MA20并自低点反弹，短线趋势转强",
+        "RSI中性，未明显超买，仍有上行空间",
+        "新闻情绪偏多但波动风险高，轻仓并严格止损",
+    ],
+    "news_refs": [1, 2],
+}
+
+_ADVICE_RESPONSE_EXAMPLE = {
+    "inst_id": "ASTS-USDT-SWAP",
+    "as_of": "2026-11-30T16:00:00Z",
+    "advice": _ADVICE_EXAMPLE,
+    "entry_status": "below",
+    "news_refs": [
+        {
+            "index": 1,
+            "title": "ASTS 与运营商达成新协议",
+            "url": "example.com/news/asts-deal",
+            "published": "2026-12-01",
+        }
+    ],
+    "context": {
+        "last": "30.15",
+        "atr20": "2.608",
+        "ma20": "27.31",
+        "rsi14": "51.63",
+        "position_side": "long",
+        "position_qty": "0.63",
+    },
+    "model": "group/flash",
+    "elapsed_ms": 8220,
+    "cached": False,
+    "generated_at": "2026-12-01T12:31:00Z",
+}
+
+
+class InstrumentAdviceRequest(BaseModel):
+    """发起一次分析：周期、模板与是否强制重算。
+
+    `force=false` 时同一 `(inst_id, bar, prompt_hash)` 命中缓存直接返回，不调模型；
+    `force=true` 才重新分析并覆盖落库结果。`template_id` 当前只有内置的一版（`t1`），
+    未知标识返回 404，不静默退回默认。
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {"bar": "1d", "template_id": DEFAULT_TEMPLATE.id, "force": False},
+            ]
+        },
+    )
+
+    bar: Bar = "1d"
+    template_id: str = Field(default=DEFAULT_TEMPLATE.id, min_length=1, max_length=64)
+    force: bool = False
+
+
+class AdvicePayload(BaseModel):
+    """模型给出的结构化建议；价位与置信度以十进制字符串承载。
+
+    `news_refs` 是提示词里新闻列表的编号，明细在响应的顶层 `news_refs` 里。
+    """
+
+    action: AdviceAction
+    confidence: DecimalString | None = None
+    entry_low: DecimalString | None = None
+    entry_high: DecimalString | None = None
+    stop_price: DecimalString | None = None
+    target_price: DecimalString | None = None
+    sentiment: AdviceSentiment | None = None
+    sentiment_score: DecimalString | None = None
+    reasons: list[str]
+    news_refs: list[int]
+
+
+class AdviceNewsRefItem(BaseModel):
+    """建议引用的一条新闻；`index` 与提示词里的编号一一对应。"""
+
+    index: int
+    title: str
+    url: str
+    #: 发布日期（`YYYY-MM-DD`）；上游没给发布时间时为空。
+    published: str | None = None
+
+
+class AdviceContextPayload(BaseModel):
+    """这次分析的输入快照；缺值统一是短横 `--`，因此全部用字符串承载。"""
+
+    last: str
+    atr20: str
+    ma20: str
+    rsi14: str
+    position_side: Literal["flat", "long", "short"]
+    position_qty: str
+
+
+class InstrumentAdviceResponse(BaseModel):
+    """一次分析的结果；`cached=true` 表示这次没有调模型。
+
+    失败（超时、限流、回复无法解析）不返回本模型，而是可读的 HTTP 错误——页面据此
+    显示「分析失败，可重试」，不渲染半截数据。
+    """
+
+    inst_id: str
+    as_of: UtcDatetime
+    advice: AdvicePayload
+    entry_status: AdviceEntryStatus
+    news_refs: list[AdviceNewsRefItem]
+    context: AdviceContextPayload
+    model: str
+    elapsed_ms: int
+    cached: bool
+    generated_at: UtcDatetime
+
+    model_config = ConfigDict(json_schema_extra={"examples": [_ADVICE_RESPONSE_EXAMPLE]})

@@ -94,7 +94,10 @@ _EXAMPLE_ITEM = {
 }
 
 
-TrendStatus = Literal["bullish", "bearish", "neutral"]
+#: 市场趋势三态。取值顺序与 `AdviceSentiment`（`app.api.schemas.agent`）保持一致：
+#: 两个 Literal 的值集合相同，顺序不同会让「谁先生成」决定 OpenAPI 里的枚举排列，
+#: 换一个 pydantic 版本就换一份 `contracts/openapi.json`。
+TrendStatus = Literal["bullish", "neutral", "bearish"]
 DataStatus = Literal["ok", "partial", "missing"]
 
 

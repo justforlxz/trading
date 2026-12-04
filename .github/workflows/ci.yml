@@ -62,3 +62,11 @@ jobs:
         run: pnpm lint
       - name: Type check
         run: pnpm typecheck
+      # 类名存在性门禁：页面用到的每个 Tailwind 类都必须真的出现在构建产物里。
+      # 判据是 frontend/scripts/audit-classes.cjs：按 Tailwind 转义规则查完整选择器，
+      # 缺一个即失败。Tailwind 只扫描 frontend/index.html 与 frontend/src/**，写在
+      # 别处（或拼错）的类名不会报错、只会静默失效，因此这一步必须在 CI 上跑。
+      - name: Build
+        run: pnpm build
+      - name: Class audit
+        run: pnpm audit:classes

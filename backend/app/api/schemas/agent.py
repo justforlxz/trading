@@ -512,6 +512,7 @@ _ADVICE_RESPONSE_EXAMPLE = {
     "as_of": "2026-11-30T16:00:00Z",
     "advice": _ADVICE_EXAMPLE,
     "entry_status": "below",
+    "risk_reward": "1.63",
     "news_refs": [
         {
             "index": 1,
@@ -607,6 +608,8 @@ class InstrumentAdviceResponse(BaseModel):
     as_of: UtcDatetime
     advice: AdvicePayload
     entry_status: AdviceEntryStatus
+    #: 盈亏比（报酬 / 风险），由服务端按入场区间中点与方向算好；缺价位时为 `null`。
+    risk_reward: DecimalString | None = None
     news_refs: list[AdviceNewsRefItem]
     context: AdviceContextPayload
     model: str

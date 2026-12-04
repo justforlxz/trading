@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "api:sync": "node scripts/api-sync.mjs",
     "test": "vitest run",
+    "audit:classes": "node scripts/audit-classes.cjs",
     "test:mocks": "vitest run",
     "preview": "vite preview"
   },

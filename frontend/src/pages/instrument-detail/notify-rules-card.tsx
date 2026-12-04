@@ -1,23 +1,19 @@
 /**
- * 标的详情页「异动提醒」区块（屏幕 B）：这个标的的生效规则 + 覆盖。
+ * 标的详情页「异动提醒」区块：这个标的的生效规则 + 覆盖。
+ *
+ * 详情页把它放在右栏（原型 detail-v8 第 4 块，约 71px），所以这里是**紧凑视图**：
+ * 一条规则一行，只留规则名、来源、阈值与「改 / 还原继承」；周期、渠道、冷却这些
+ * 编辑时才需要的字段放在弹窗里，不占版面。
  *
  * 表里的每一行都是**合并后**的值（模板 + 该标的的覆盖），来源与覆盖了哪几个键由后端
  * 给出；覆盖行高亮，操作是「改」与「还原继承」。改一个标的时只写与模板不同的那些
  * 键（`overridePatch`），模板以后再改别的字段，这个标的仍然跟着变。
- *
- * 「在此标的加规则」与设置页「添加规则」是同一个弹窗，只是默认「添加到」不同。
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "../../components/ui/card";
+import { Card } from "../../components/ui/card";
 import { RuleDialog } from "../../components/notify-rules/rule-dialog";
 import {
   fetchNotifyRules,
@@ -39,7 +35,6 @@ import {
   periodStateText,
   rulesForInstrument,
   sourceLabel,
-  thresholdEquivalent,
   thresholdStateText,
   thresholdText,
   withEditedRule,
@@ -86,6 +81,7 @@ export type InstrumentNotifyRulesViewProps = {
 export function InstrumentNotifyRulesView({
   instId,
   atr,
+  document,
   status,
   busy,
   error,
@@ -95,154 +91,108 @@ export function InstrumentNotifyRulesView({
   onRestore,
 }: InstrumentNotifyRulesViewProps) {
   const rows = rulesForInstrument(status?.rules ?? [], instId);
-  const atrPeriod = status?.atr_period ?? 20;
+  const atrPeriod = status?.atr_period ?? document.atr_period;
+  const globalCount = document.templates.length;
   const noDaily = atr === undefined || atr.state === "no_daily";
   return (
     <Card data-section="instrument-notify-rules">
-      <CardHeader className="pb-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <CardTitle>异动提醒</CardTitle>
-            <CardDescription>
-              继承自全局模板；改过的项标「覆盖」，只影响这个标的。
-            </CardDescription>
-          </div>
-          <Button type="button" size="sm" onClick={onAdd}>
-            在此标的加规则
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          最新收盘 <span className="font-mono tabular-nums">{atr?.last_close ?? "—"}</span> ·
-          ATR{atrPeriod} <span className="font-mono tabular-nums">{atr?.atr ?? "—"}</span>（
-          <span className="font-mono tabular-nums">
-            {atr?.atr_pct ? `${atr.atr_pct}%` : "—"}
-          </span>
-          ）· 日线 <span className="font-mono tabular-nums">{atr?.daily_bars ?? 0}</span> 根
-          {noDaily ? (
-            <span className={cn(BADGE_WARN, "ml-2")}>{atrStateText(atr?.state ?? "no_daily")}</span>
-          ) : null}
+      <div className="flex items-baseline justify-between gap-2 px-3 pt-3 pb-2">
+        <h2 className="text-sm font-semibold tracking-tight">异动提醒</h2>
+        <button
+          type="button"
+          onClick={onAdd}
+          className="text-[11px] text-muted-foreground hover:underline"
+        >
+          加规则
+        </button>
+      </div>
+      {notice ? (
+        <p className="px-3 pb-2 text-[11px] text-emerald-700 dark:text-emerald-400">{notice}</p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="px-3 pb-2 text-[11px] text-rose-700 dark:text-rose-400">
+          {error}
         </p>
-      </CardHeader>
-      <CardContent>
-        {notice ? (
-          <p className="mb-3 text-xs text-emerald-600 dark:text-emerald-400">{notice}</p>
-        ) : null}
-        {error ? (
-          <p role="alert" className="mb-3 text-xs text-destructive">
-            {error}
-          </p>
-        ) : null}
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b text-xs text-muted-foreground">
-              <tr>
-                <th className="py-2 text-left font-medium">规则</th>
-                <th className="py-2 text-left font-medium">周期</th>
-                <th className="py-2 text-left font-medium">阈值</th>
-                <th className="py-2 text-left font-medium">来源</th>
-                <th className="py-2 text-left font-medium">渠道</th>
-                <th className="py-2 text-right font-medium">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.length === 0 ? (
-                <tr>
-                  <td className="py-3 text-sm text-muted-foreground" colSpan={6}>
-                    这个标的还没有生效的规则；点「在此标的加规则」建一条。
-                  </td>
-                </tr>
-              ) : (
-                rows.map((row) => {
-                  const overridden = row.source === "override";
-                  const badges = rowStateBadges(row);
-                  const equivalent = thresholdEquivalent(row);
-                  return (
-                    <tr
-                      key={`${row.template_id}-${row.inst_id}`}
-                      data-source={row.source}
-                      data-period-state={row.period_state}
-                      className={cn(
-                        "border-b last:border-0",
-                        overridden ? "bg-amber-500/5 hover:bg-accent/40" : "hover:bg-accent/40",
-                      )}
+      ) : null}
+      {rows.length === 0 ? (
+        <p className="px-3 pb-3 text-[11px] text-muted-foreground">
+          这个标的还没有生效的规则；全局默认 {globalCount} 条。
+          {noDaily ? ` ${atrStateText(atr?.state ?? "no_daily")}，自动阈值不可用。` : null}
+        </p>
+      ) : (
+        <ul className="flex flex-col px-3 pb-2">
+          {rows.map((row) => {
+            const overridden = row.source === "override";
+            const badges = rowStateBadges(row);
+            return (
+              <li
+                key={`${row.template_id}-${row.inst_id}`}
+                data-source={row.source}
+                data-period-state={row.period_state}
+                title={channelText(row.channels)}
+                className={cn(
+                  "flex items-baseline justify-between gap-2 border-b py-1.5 last:border-0",
+                  overridden && "bg-amber-500/5",
+                )}
+              >
+                <span className="min-w-0 truncate text-xs">
+                  <span className="font-medium">{kindLabel(row.kind)}</span>{" "}
+                  {directionLabel(row.direction)}
+                  <span className={cn(overridden ? BADGE_WARN : BADGE_NEUTRAL, "ml-1.5")}>
+                    {sourceLabel(row)}
+                  </span>
+                  {badges.map((badge) => (
+                    <span key={badge.text} className={cn(badge.tone, "ml-1.5")}>
+                      {badge.text}
+                    </span>
+                  ))}
+                  <span className="ml-1.5 text-[11px] text-muted-foreground">
+                    {periodStateText(row.period_state)}
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1">
+                  <span className="font-mono tabular-nums text-[11px]">
+                    {thresholdText(row, atrPeriod)}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => onEdit(row)}
+                  >
+                    改
+                  </Button>
+                  {overridden ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => onRestore(row.template_id)}
                     >
-                      <td className="py-3">
-                        <span className="font-medium">{kindLabel(row.kind)}</span>
-                        <span className="ml-1 text-[11px] text-muted-foreground">
-                          {directionLabel(row.direction)}
-                        </span>
-                        {badges.map((badge) => (
-                          <span key={badge.text} className={cn(badge.tone, "ml-2")}>
-                            {badge.text}
-                          </span>
-                        ))}
-                        <span className="block text-[11px] text-muted-foreground">
-                          {periodStateText(row.period_state)}
-                          {row.metric_pct ? ` · 最近一根 ${row.metric_pct}%` : ""}
-                        </span>
-                      </td>
-                      <td className="py-3 font-mono tabular-nums">{row.period}</td>
-                      <td className="py-3">
-                        <span className="font-mono tabular-nums">
-                          {thresholdText(row, atrPeriod)}
-                        </span>
-                        {equivalent ? (
-                          <span className="ml-1 text-[11px] text-muted-foreground">{equivalent}</span>
-                        ) : null}
-                      </td>
-                      <td className="py-3">
-                        <span className={overridden ? BADGE_WARN : BADGE_NEUTRAL}>
-                          {sourceLabel(row)}
-                        </span>
-                        {overridden ? (
-                          <span className="ml-1 text-[11px] text-muted-foreground">
-                            {row.overridden_keys.length} 项
-                          </span>
-                        ) : null}
-                      </td>
-                      <td className="py-3 text-xs">{channelText(row.channels)}</td>
-                      <td className="py-3 text-right">
-                        <span className="inline-flex items-center gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={busy}
-                            onClick={() => onEdit(row)}
-                          >
-                            改
-                          </Button>
-                          {overridden ? (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => onRestore(row.template_id)}
-                            >
-                              还原继承
-                            </Button>
-                          ) : null}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-        <p className="mt-3 text-[11px] text-muted-foreground">
-          「还原继承」把这一项改回全局模板的值；删掉全部覆盖后，这个标的就完全跟随全局。
-          判定只用已收盘 K 线，界面上的「当前」是最近一根已收盘窗口的幅度。
-        </p>
-      </CardContent>
+                      还原继承
+                    </Button>
+                  ) : null}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </Card>
   );
 }
 
 /** 容器：读文档与状态、提交整份文档；弹窗与设置页共用。 */
-export function InstrumentNotifyRulesCard({ instId }: { instId: string }) {
+export function InstrumentNotifyRulesCard({
+  instId,
+  addSignal = 0,
+}: {
+  instId: string;
+  /** 每加一次就打开「加规则」弹窗；详情页头部的「设提醒」用它。 */
+  addSignal?: number;
+}) {
   const [document, setDocument] = useState<NotifyRulesDocument>(EMPTY_DOCUMENT);
   const [status, setStatus] = useState<NotifyRuleStatusResponse | null>(null);
   const [busy, setBusy] = useState(false);
@@ -296,6 +246,16 @@ export function InstrumentNotifyRulesCard({ instId }: { instId: string }) {
       draft: { ...defaultDraft(document.atr_multiple), scope: instId },
     });
   };
+
+  // 「设提醒」只发一个递增信号；把 openAdd 存进 ref，effect 只依赖信号本身。
+  const openAddRef = useRef(openAdd);
+  useEffect(() => {
+    openAddRef.current = openAdd;
+  });
+  useEffect(() => {
+    if (addSignal === 0) return;
+    openAddRef.current();
+  }, [addSignal]);
 
   const openEdit = (row: NotifyRuleStatusRow) => {
     setDialogError(null);

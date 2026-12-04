@@ -75,6 +75,7 @@ def test_get_returns_config_but_never_the_key(
         "timeout_seconds",
         "max_retries",
         "retry_backoff_seconds",
+        "batch_bar_limit",
         "api_key_configured",
     }
     assert body["base_url"] == BASE_URL
@@ -82,6 +83,7 @@ def test_get_returns_config_but_never_the_key(
     assert body["max_concurrency"] == 8
     assert body["timeout_seconds"] == 60.0
     assert body["max_retries"] == 2
+    assert body["batch_bar_limit"] == 500
     assert body["api_key_configured"] is True
     assert FAKE_KEY not in response.text
 

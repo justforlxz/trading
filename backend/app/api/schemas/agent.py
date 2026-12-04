@@ -9,14 +9,16 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent import BARS_COUNT_RANGE, DEFAULT_BARS_COUNT
-from app.api.schemas.common import Bar, UtcDatetime
+from app.api.schemas.common import Bar, DecimalString, UtcDatetime
 from app.settings import (
+    AGENT_BATCH_BAR_LIMIT_RANGE,
     AGENT_MAX_CONCURRENCY_RANGE,
     AGENT_MAX_RETRIES_RANGE,
     AGENT_RETRY_BACKOFF_SECONDS_RANGE,
@@ -27,6 +29,9 @@ __all__ = [
     "AgentConfigResponse",
     "AgentConfigTestResponse",
     "AgentConfigUpdate",
+    "AgentDecisionGenerateRequest",
+    "AgentDecisionItem",
+    "AgentDecisionProgress",
     "AgentPositionPreview",
     "AgentTemplateItem",
     "AgentTemplateListResponse",
@@ -67,6 +72,11 @@ class AgentConfigUpdate(BaseModel):
         ge=AGENT_RETRY_BACKOFF_SECONDS_RANGE[0],
         le=AGENT_RETRY_BACKOFF_SECONDS_RANGE[1],
     )
+    batch_bar_limit: int | None = Field(
+        default=None,
+        ge=AGENT_BATCH_BAR_LIMIT_RANGE[0],
+        le=AGENT_BATCH_BAR_LIMIT_RANGE[1],
+    )
 
 
 class AgentConfigResponse(BaseModel):
@@ -78,6 +88,8 @@ class AgentConfigResponse(BaseModel):
     timeout_seconds: float
     max_retries: int
     retry_backoff_seconds: float
+    #: 单批次生成决策的根数上限；超出在前置校验就拒绝。
+    batch_bar_limit: int
     #: 密钥是否已由环境变量注入；明文永不出现在响应里。
     api_key_configured: bool
 
@@ -92,6 +104,7 @@ class AgentConfigResponse(BaseModel):
                     "timeout_seconds": 60.0,
                     "max_retries": 2,
                     "retry_backoff_seconds": 0.5,
+                    "batch_bar_limit": 500,
                     "api_key_configured": False,
                 }
             ]
@@ -346,3 +359,118 @@ class AgentTemplatePreviewResponse(BaseModel):
     db_writes: int
 
     model_config = ConfigDict(json_schema_extra={"examples": [_PREVIEW_EXAMPLE]})
+
+
+# -------------------------------------------------------------- 逐根生成决策
+
+_GENERATE_EXAMPLE = {
+    "inst_ids": ["BTC-USDT-SWAP"],
+    "bar": "1d",
+    "start_date": "2026-09-01",
+    "end_date": "2026-10-30",
+    "template_id": "t1",
+    "run_key": "exp-2026-10",
+    "equity": "10000",
+}
+
+_PROGRESS_EXAMPLE = {
+    "batch_id": "agj_1a2b3c4d5e6f7a8b9c0d1e2f",
+    "run_key": "exp-2026-10",
+    "status": "succeeded",
+    "bar": "1d",
+    "start_date": "2026-09-01",
+    "end_date": "2026-10-30",
+    "template_id": "t1",
+    "template_version": 1,
+    "model": "group/flash",
+    "total_bars": 60,
+    "generated_bars": 60,
+    "failed_bars": 0,
+    "missing_bars": 0,
+    "model_calls": 60,
+    "cached_bars": 0,
+    "items": [
+        {
+            "inst_id": "BTC-USDT-SWAP",
+            "run_key": "exp-2026-10:BTC-USDT-SWAP",
+            "total_bars": 60,
+            "status": "succeeded",
+            "generated_bars": 60,
+            "failed_bars": 0,
+            "missing_bars": 0,
+            "model_calls": 60,
+            "cached_bars": 0,
+        }
+    ],
+    "error": None,
+    "created_at": "2026-12-04T08:00:00Z",
+    "finished_at": "2026-12-04T08:05:12Z",
+}
+
+
+class AgentDecisionGenerateRequest(BaseModel):
+    """提交一批逐根决策生成；同一 ``run_key`` 重提即从断点续跑。
+
+    ``run_key`` 省略时每次生成一个新批次标识：重新跑同一份行情会命中 ``prompt_hash``
+    缓存（模型调用 0 次、结论一致），但落库行属于新批次。要给中断的任务续跑就显式传
+    同一个 ``run_key``——已生成的行按唯一键跳过。
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"examples": [_GENERATE_EXAMPLE]},
+    )
+
+    inst_ids: list[str] = Field(..., min_length=1, max_length=20)
+    bar: Bar = "1d"
+    #: 业务日期区间，两端都含当天（与回测发起口径一致）。
+    start_date: date
+    end_date: date
+    template_id: str = Field(default="t1", min_length=1, max_length=64)
+    run_key: str | None = Field(default=None, min_length=1, max_length=96)
+    #: 折算持仓数量用的名义权益；只进提示词，不参与任何结算。
+    equity: DecimalString = "10000"
+
+
+class AgentDecisionItem(BaseModel):
+    """一个标的在当前批次里的进度。"""
+
+    inst_id: str
+    run_key: str
+    total_bars: int
+    status: Literal["queued", "running", "succeeded", "failed"]
+    #: 已处理的根数（新生成、命中缓存与断点跳过都算已处理）。
+    generated_bars: int
+    #: 模型调用失败（``failed`` / ``timeout``）的根数。
+    failed_bars: int
+    #: 决策缺失的根数：状态不是 ``ok`` 的都算（含解析失败与非法动作）。
+    missing_bars: int
+    model_calls: int
+    cached_bars: int
+
+
+class AgentDecisionProgress(BaseModel):
+    """一次生成批次的进度与结果统计；``missing_bars`` 不许被省略成 0 去装完整。"""
+
+    batch_id: str
+    #: 批次标识；逐标的是 ``run_key`` 列里的 ``{run_key}:{inst_id}``。
+    run_key: str
+    status: Literal["queued", "running", "succeeded", "failed"]
+    bar: Bar
+    start_date: date
+    end_date: date
+    template_id: str
+    template_version: int
+    model: str
+    total_bars: int
+    generated_bars: int
+    failed_bars: int
+    missing_bars: int
+    model_calls: int
+    cached_bars: int
+    items: list[AgentDecisionItem]
+    error: str | None = None
+    created_at: UtcDatetime
+    finished_at: UtcDatetime | None = None
+
+    model_config = ConfigDict(json_schema_extra={"examples": [_PROGRESS_EXAMPLE]})

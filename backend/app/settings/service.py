@@ -187,6 +187,8 @@ DEFAULT_AGENT: dict[str, Any] = {
     # 本域只负责原样存取，占位变量白名单与渲染都是 `app.agent` 的纯函数；空表表示
     # 「用内置默认模板」，由 `app.agent` 在读取时补上，不在这里复制一份模板正文。
     "templates": [],
+    # 单批次生成决策的根数上限（MKACG-1042）：超出在前置校验就拒绝，不许跑到一半才失败。
+    "batch_bar_limit": 500,
 }
 
 # Agent 分组的数值区间：写入校验（接口契约）与读取收紧共用这一份，避免两处各写一遍。
@@ -194,6 +196,7 @@ AGENT_MAX_CONCURRENCY_RANGE = (1, 32)
 AGENT_TIMEOUT_SECONDS_RANGE = (1.0, 600.0)
 AGENT_MAX_RETRIES_RANGE = (0, 5)
 AGENT_RETRY_BACKOFF_SECONDS_RANGE = (0.1, 30.0)
+AGENT_BATCH_BAR_LIMIT_RANGE = (1, 5000)
 
 
 @dataclass(frozen=True, slots=True)
@@ -653,6 +656,11 @@ def _agent_view(value: Mapping[str, Any]) -> dict[str, Any]:
             value.get("retry_backoff_seconds"),
             DEFAULT_AGENT["retry_backoff_seconds"],
             AGENT_RETRY_BACKOFF_SECONDS_RANGE,
+        ),
+        "batch_bar_limit": _bounded_int(
+            value.get("batch_bar_limit"),
+            DEFAULT_AGENT["batch_bar_limit"],
+            AGENT_BATCH_BAR_LIMIT_RANGE,
         ),
         "templates": _template_list(value.get("templates")),
     }

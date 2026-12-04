@@ -134,6 +134,7 @@ const AGENT_CONFIG: AgentConfigResponse = {
   timeout_seconds: 60,
   max_retries: 2,
   retry_backoff_seconds: 0.5,
+  batch_bar_limit: 500,
   api_key_configured: true,
 };
 

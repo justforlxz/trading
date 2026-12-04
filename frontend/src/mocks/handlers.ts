@@ -9,6 +9,8 @@ import getActivity from "./fixtures/alerts/get-activity.json";
 import getAgentConfig from "./fixtures/agent/get-agent-config.json";
 import putAgentConfig from "./fixtures/agent/put-agent-config.json";
 import postAgentConfigTest from "./fixtures/agent/post-agent-config-test.json";
+import postAgentDecisions from "./fixtures/agent/post-agent-decisions.json";
+import getAgentDecisionsBatchId from "./fixtures/agent/get-agent-decisions-batch_id.json";
 import getAgentTemplates from "./fixtures/agent/get-agent-templates.json";
 import putAgentTemplates from "./fixtures/agent/put-agent-templates.json";
 import postAgentTemplatesPreview from "./fixtures/agent/post-agent-templates-preview.json";
@@ -102,6 +104,8 @@ export const handlers = [
   http.get("*/api/agent-config", () => HttpResponse.json(getAgentConfig)),
   http.put("*/api/agent-config", () => HttpResponse.json(putAgentConfig)),
   http.post("*/api/agent-config/test", () => HttpResponse.json(postAgentConfigTest)),
+  http.post("*/api/agent-decisions", () => HttpResponse.json(postAgentDecisions, { status: 202 })),
+  http.get("*/api/agent-decisions/:batch_id", () => HttpResponse.json(getAgentDecisionsBatchId)),
   http.get("*/api/agent-templates", () => HttpResponse.json(getAgentTemplates)),
   http.put("*/api/agent-templates", () => HttpResponse.json(putAgentTemplates)),
   http.post("*/api/agent-templates/preview", () => HttpResponse.json(postAgentTemplatesPreview)),

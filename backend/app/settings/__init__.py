@@ -5,6 +5,7 @@
 
 from app.settings.model import SettingsRow
 from app.settings.service import (
+    AGENT_BATCH_BAR_LIMIT_RANGE,
     AGENT_MAX_CONCURRENCY_RANGE,
     AGENT_MAX_RETRIES_RANGE,
     AGENT_RETRY_BACKOFF_SECONDS_RANGE,
@@ -22,6 +23,7 @@ from app.settings.service import (
 )
 
 __all__ = [
+    "AGENT_BATCH_BAR_LIMIT_RANGE",
     "AGENT_MAX_CONCURRENCY_RANGE",
     "AGENT_MAX_RETRIES_RANGE",
     "AGENT_RETRY_BACKOFF_SECONDS_RANGE",

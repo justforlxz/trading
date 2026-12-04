@@ -13,11 +13,17 @@
 - `PUT /api/agent-templates` 保存一份模板；写了未定义的 `{{变量}}` 返回 400 并指出变量名。
 - `POST /api/agent-templates/preview` 渲染一次提示词，返回最终文本、变量值、hash 与两段
   耗时；**不调用模型、不写数据库**（响应里的 `model_calls` / `db_writes` 恒为 0）。
+- `POST /api/agent-decisions` 受理一批逐根决策生成，返回 `202` 与任务视图；超上限（默认
+  500 根/批）在受理前就 400。
+- `GET /api/agent-decisions/{batch_id}` 查一个批次的进度：已生成 / 总数 / 失败数 / 缺失数。
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from datetime import timedelta
+from decimal import Decimal
+
+from fastapi import APIRouter, HTTPException, Request
 
 from app.agent import (
     AgentConfig,
@@ -26,6 +32,7 @@ from app.agent import (
     PromptPreview,
     list_templates,
     load_agent_config,
+    plan_generation,
     render_preview,
     save_agent_config,
     save_template,
@@ -35,6 +42,9 @@ from app.api.schemas import (
     AgentConfigResponse,
     AgentConfigTestResponse,
     AgentConfigUpdate,
+    AgentDecisionGenerateRequest,
+    AgentDecisionItem,
+    AgentDecisionProgress,
     AgentPositionPreview,
     AgentTemplateItem,
     AgentTemplateListResponse,
@@ -42,6 +52,8 @@ from app.api.schemas import (
     AgentTemplatePreviewResponse,
     AgentTemplateUpdate,
 )
+from app.core import DataUnavailable
+from app.jobs import AgentDecisionQueue, GenerationJobView
 
 __all__ = ["agent_router"]
 
@@ -67,6 +79,7 @@ def put_agent_configuration(payload: AgentConfigUpdate) -> AgentConfigResponse:
             timeout_seconds=payload.timeout_seconds,
             max_retries=payload.max_retries,
             retry_backoff_seconds=payload.retry_backoff_seconds,
+            batch_bar_limit=payload.batch_bar_limit,
         )
     )
 
@@ -121,6 +134,94 @@ def post_agent_template_preview(
         position=_position(payload.position),
     )
     return _preview_response(preview)
+
+
+@agent_router.post("/agent-decisions", response_model=AgentDecisionProgress, status_code=202)
+def post_agent_decisions(
+    payload: AgentDecisionGenerateRequest, request: Request
+) -> AgentDecisionProgress:
+    """受理一批逐根决策生成，返回 202 与任务视图。
+
+    ## 一律进后台
+
+    实测单次调用 5.19 秒：500 根排在请求线程里就是 40 分钟，HTTP 必然先超时。因此这里
+    只做前置校验、读一次 K 线切片并建任务，执行在队列线程里，进度用
+    `GET /api/agent-decisions/{batch_id}` 查。
+
+    ## 超上限提前拒绝
+
+    单批次根数上限默认 500（可在设置页调大）。按区间与周期算出的应有根数超限时返回 400
+    并说清上限；不许先把任务建起来、跑到一半才失败。
+    """
+
+    plan = plan_generation(
+        inst_ids=payload.inst_ids,
+        bar=payload.bar,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        template_id=payload.template_id,
+        run_key=payload.run_key,
+        equity=Decimal(payload.equity),
+    )
+    return _progress(_decision_queue(request).submit(plan))
+
+
+@agent_router.get("/agent-decisions/{batch_id}", response_model=AgentDecisionProgress)
+def get_agent_decisions(batch_id: str, request: Request) -> AgentDecisionProgress:
+    """查一个批次的进度；任务历史只在内存里，进程重启后查不到（重新提交即续跑）。"""
+
+    view = _decision_queue(request).get(batch_id)
+    if view is None:
+        raise HTTPException(status_code=404, detail=f"未找到决策生成任务 {batch_id}")
+    return _progress(view)
+
+
+def _decision_queue(request: Request) -> AgentDecisionQueue:
+    """装配层交给本进程的生成队列；没有装配就是部署错误，不能静默不生成。"""
+
+    queue = getattr(request.app.state, "agent_decision_queue", None)
+    if not isinstance(queue, AgentDecisionQueue):
+        raise DataUnavailable("决策生成队列未启动, 请稍后重试")
+    return queue
+
+
+def _progress(view: GenerationJobView) -> AgentDecisionProgress:
+    """任务视图 → 契约模型；结束时刻是半开区间的终点，对外显示成含当天。"""
+
+    return AgentDecisionProgress(
+        batch_id=view.batch_id,
+        run_key=view.run_key,
+        status=view.status,
+        bar=view.bar,
+        start_date=view.start.date(),
+        end_date=(view.end - timedelta(days=1)).date(),
+        template_id=view.template_id,
+        template_version=view.template_version,
+        model=view.model,
+        total_bars=view.total_bars,
+        generated_bars=view.generated_bars,
+        failed_bars=view.failed_bars,
+        missing_bars=view.missing_bars,
+        model_calls=view.model_calls,
+        cached_bars=view.cached_bars,
+        items=[
+            AgentDecisionItem(
+                inst_id=item.inst_id,
+                run_key=item.run_key,
+                total_bars=item.total_bars,
+                status=item.status,
+                generated_bars=item.generated_bars,
+                failed_bars=item.failed_bars,
+                missing_bars=item.missing_bars,
+                model_calls=item.model_calls,
+                cached_bars=item.cached_bars,
+            )
+            for item in view.items
+        ],
+        error=view.error,
+        created_at=view.created_at,
+        finished_at=view.finished_at,
+    )
 
 
 def _template_item(template: AgentTemplate) -> AgentTemplateItem:
@@ -187,5 +288,6 @@ def _response(config: AgentConfig) -> AgentConfigResponse:
         timeout_seconds=config.timeout_seconds,
         max_retries=config.max_retries,
         retry_backoff_seconds=config.retry_backoff_seconds,
+        batch_bar_limit=config.batch_bar_limit,
         api_key_configured=config.api_key_configured,
     )

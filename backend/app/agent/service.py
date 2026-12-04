@@ -21,21 +21,32 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 
 from app.agent.client import ChatMessage, OpenAiCompatibleProvider
+from app.agent.prompt import (
+    DEFAULT_STOP_MULT,
+    DEFAULT_TP_MULT,
+    InstrumentMeta,
+    RiskConventions,
+)
 from app.config import get_settings
 from app.core import TradingError, ValidationError
+from app.instrument import Instrument, display_symbol
 from app.settings import DEFAULT_AGENT, SettingsRecord, load_settings, save_settings
 
 __all__ = [
+    "FALLBACK_WEIGHT_PERCENT",
     "TEST_PROMPT",
     "AgentConfig",
     "AgentTestResult",
     "chat_completion",
+    "conventions_from_settings",
+    "instrument_meta",
     "load_agent_config",
     "save_agent_config",
     "test_connection",
@@ -48,6 +59,9 @@ TEST_PROMPT: ChatMessage = {
 }
 #: 回复只带前一段进响应：设置页显示的是「通了没有」，不是完整对话记录。
 MAX_REPLY_PREVIEW = 200
+#: 设置文档里没写单笔权重上限时的兜底百分比（与提示词预览共用）。
+FALLBACK_WEIGHT_PERCENT = Decimal("35")
+_HUNDRED = Decimal(100)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +79,8 @@ class AgentConfig:
     timeout_seconds: float
     max_retries: int
     retry_backoff_seconds: float
+    #: 单批次最多生成多少根决策；超出在前置校验拒绝（见 `app.agent.generate`）。
+    batch_bar_limit: int
 
     @property
     def api_key_configured(self) -> bool:
@@ -132,6 +148,7 @@ def _config_from(record: SettingsRecord) -> AgentConfig:
         timeout_seconds=_number(group, "timeout_seconds"),
         max_retries=_integer(group, "max_retries"),
         retry_backoff_seconds=_number(group, "retry_backoff_seconds"),
+        batch_bar_limit=_integer(group, "batch_bar_limit"),
     )
 
 
@@ -149,6 +166,7 @@ def save_agent_config(
     timeout_seconds: float | None = None,
     max_retries: int | None = None,
     retry_backoff_seconds: float | None = None,
+    batch_bar_limit: int | None = None,
 ) -> AgentConfig:
     """按字段部分更新端点配置；未提交的字段保持库中原值。
 
@@ -169,6 +187,8 @@ def save_agent_config(
         changes["max_retries"] = max_retries
     if retry_backoff_seconds is not None:
         changes["retry_backoff_seconds"] = retry_backoff_seconds
+    if batch_bar_limit is not None:
+        changes["batch_bar_limit"] = batch_bar_limit
     if not changes:
         raise ValidationError("没有要更新的项")
     return _config_from(save_settings(agent=changes))
@@ -253,6 +273,43 @@ def test_connection(*, transport: httpx.BaseTransport | None = None) -> AgentTes
         reply=" ".join(reply.split())[:MAX_REPLY_PREVIEW],
         error=None,
     )
+
+
+def conventions_from_settings(record: SettingsRecord) -> RiskConventions:
+    """提示词里的风控约定：单笔权重上限读设置里的风险阈值，止损止盈用默认倍数。
+
+    预览与逐根生成共用这一份口径：两处各写一遍，「预览里看到的上限」与「生成时用的
+    上限」迟早会不一致。
+    """
+
+    percent = _decimal(record.risk.get("max_single_instrument_weight_pct"))
+    weight = (percent if percent is not None else FALLBACK_WEIGHT_PERCENT) / _HUNDRED
+    return RiskConventions(
+        max_weight=weight,
+        default_stop_mult=DEFAULT_STOP_MULT,
+        default_tp_mult=DEFAULT_TP_MULT,
+    )
+
+
+def instrument_meta(instrument: Instrument, bar: str) -> InstrumentMeta:
+    """标的行 → 提示词用的元信息；周期用规范写法（上游别名已在适配层换掉）。"""
+
+    return InstrumentMeta(
+        inst_id=instrument.symbol,
+        display_symbol=display_symbol(instrument),
+        inst_type=instrument.inst_type,
+        bar=bar,
+        quote_ccy=instrument.quote_currency,
+    )
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
+        return None
+    try:
+        return Decimal(str(value).strip())
+    except InvalidOperation:
+        return None
 
 
 def _elapsed_ms(started: float) -> int:

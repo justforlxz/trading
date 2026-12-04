@@ -16,7 +16,7 @@ from fastapi import FastAPI
 
 from app import __version__
 from app.activity import ActivityEventRow, set_event_publisher  # noqa: F401
-from app.agent import AgentDecisionRow  # noqa: F401  迁移要认得的逐根决策表
+from app.agent import AgentDecisionRow, InstrumentAdviceRow  # noqa: F401
 from app.alerts import AlertEventRow  # noqa: F401
 from app.api import include_routers, register_error_handlers
 

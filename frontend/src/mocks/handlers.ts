@@ -44,6 +44,7 @@ import getIndicatorsSeries from "./fixtures/indicators/get-indicators-series.jso
 import getInstruments from "./fixtures/instruments/get-instruments.json";
 import getInstrumentsSearch from "./fixtures/instruments/get-instruments-search.json";
 import getInstrumentsInstId from "./fixtures/instruments/get-instruments-inst_id.json";
+import postInstrumentsInstIdAdvice from "./fixtures/agent/post-instruments-inst_id-advice.json";
 import getInstrumentsInstIdAnalysis from "./fixtures/instruments/get-instruments-inst_id-analysis.json";
 import getInstrumentsInstIdCandles from "./fixtures/instruments/get-instruments-inst_id-candles.json";
 import getInstrumentsInstIdStrategies from "./fixtures/strategy/get-instruments-inst_id-strategies.json";
@@ -141,6 +142,7 @@ export const handlers = [
   http.get("*/api/instruments", () => HttpResponse.json(getInstruments)),
   http.get("*/api/instruments/search", () => HttpResponse.json(getInstrumentsSearch)),
   http.get("*/api/instruments/:inst_id", () => HttpResponse.json(getInstrumentsInstId)),
+  http.post("*/api/instruments/:inst_id/advice", () => HttpResponse.json(postInstrumentsInstIdAdvice)),
   http.get("*/api/instruments/:inst_id/analysis", () => HttpResponse.json(getInstrumentsInstIdAnalysis)),
   http.get("*/api/instruments/:inst_id/candles", () => HttpResponse.json(getInstrumentsInstIdCandles)),
   http.get("*/api/instruments/:inst_id/strategies", () => HttpResponse.json(getInstrumentsInstIdStrategies)),

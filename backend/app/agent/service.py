@@ -44,7 +44,9 @@ __all__ = [
     "TEST_PROMPT",
     "AgentConfig",
     "AgentTestResult",
+    "ChatExchange",
     "chat_completion",
+    "chat_exchange",
     "conventions_from_settings",
     "instrument_meta",
     "load_agent_config",
@@ -85,6 +87,14 @@ class AgentConfig:
     @property
     def api_key_configured(self) -> bool:
         return bool(self.api_key)
+
+
+@dataclass(frozen=True, slots=True)
+class ChatExchange:
+    """一次对话的回复与实际使用的模型名。"""
+
+    reply: str
+    model: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,6 +258,32 @@ def chat_completion(
         temperature=temperature,
         max_tokens=max_tokens,
         transport=transport,
+    )
+
+
+def chat_exchange(
+    messages: Sequence[ChatMessage],
+    *,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> ChatExchange:
+    """用当前生效的配置发一次对话，同时返回实际使用的模型名。
+
+    分析建议要把「这次用的哪个模型」写进响应与落库，因此不能只拿回复文本：再读一次
+    配置既多一次库读，也可能读到与这次调用不同的值。
+    """
+
+    config = load_agent_config()
+    return ChatExchange(
+        reply=_chat(
+            config,
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            transport=transport,
+        ),
+        model=config.model,
     )
 
 

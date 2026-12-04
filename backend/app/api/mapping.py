@@ -10,7 +10,7 @@ from decimal import Decimal, getcontext, localcontext
 from app.api.schemas.common import InstrumentInfo, InstrumentRef
 from app.instrument import Instrument
 
-__all__ = ["decimal_str", "instrument_info", "instrument_ref"]
+__all__ = ["decimal_str", "instrument_info", "instrument_ref", "optional_decimal_str"]
 
 #: 契约 `DecimalString` 允许的最多小数位数。
 _DECIMAL_PLACES = Decimal("1e-12")
@@ -54,14 +54,16 @@ def instrument_info(row: Instrument) -> InstrumentInfo:
         asset_type=row.asset_type,
         base_currency=row.base_currency,
         quote_currency=row.quote_currency,
-        tick_size=_optional_decimal(row.tick_size),
-        lot_size=_optional_decimal(row.lot_size),
-        min_order_size=_optional_decimal(row.min_order_size),
+        tick_size=optional_decimal_str(row.tick_size),
+        lot_size=optional_decimal_str(row.lot_size),
+        min_order_size=optional_decimal_str(row.min_order_size),
         listing_time=row.listing_time,
         trading_status=row.trading_status,
-        max_leverage=_optional_decimal(row.max_lever),
+        max_leverage=optional_decimal_str(row.max_lever),
     )
 
 
-def _optional_decimal(value: Decimal | None) -> str | None:
+def optional_decimal_str(value: Decimal | None) -> str | None:
+    """可空 `Decimal` → 契约里的十进制字符串；`None` 原样保留（不写 `"0"`）。"""
+
     return None if value is None else decimal_str(value)

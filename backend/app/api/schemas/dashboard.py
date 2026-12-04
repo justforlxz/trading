@@ -166,7 +166,7 @@ class DashboardWatchlistItem(BaseModel):
     name: str
     last_price: DecimalString | None = None
     change_pct_24h: DecimalString | None = None
-    trend: Literal["bullish", "bearish", "neutral"] | None = None
+    trend: Literal["bullish", "neutral", "bearish"] | None = None
     rsi_14: DecimalString | None = None
     data_status: Literal["ok", "partial", "missing"]
 

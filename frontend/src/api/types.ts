@@ -847,6 +847,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instruments/{inst_id}/advice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Instrument Advice
+         * @description 生成或取回一条分析建议；`force=false` 命中缓存时不调模型。
+         */
+        post: operations["post_instrument_advice_api_instruments__inst_id__advice_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instruments/{inst_id}/analysis": {
         parameters: {
             query?: never;
@@ -1986,6 +2006,72 @@ export interface components {
             items: components["schemas"]["ActivityItem"][];
             /** Next Cursor */
             next_cursor?: string | null;
+        };
+        /**
+         * AdviceContextPayload
+         * @description 这次分析的输入快照；缺值统一是短横 `--`，因此全部用字符串承载。
+         */
+        AdviceContextPayload: {
+            /** Atr20 */
+            atr20: string;
+            /** Last */
+            last: string;
+            /** Ma20 */
+            ma20: string;
+            /** Position Qty */
+            position_qty: string;
+            /**
+             * Position Side
+             * @enum {string}
+             */
+            position_side: "flat" | "long" | "short";
+            /** Rsi14 */
+            rsi14: string;
+        };
+        /**
+         * AdviceNewsRefItem
+         * @description 建议引用的一条新闻；`index` 与提示词里的编号一一对应。
+         */
+        AdviceNewsRefItem: {
+            /** Index */
+            index: number;
+            /** Published */
+            published?: string | null;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * AdvicePayload
+         * @description 模型给出的结构化建议；价位与置信度以十进制字符串承载。
+         *
+         *     `news_refs` 是提示词里新闻列表的编号，明细在响应的顶层 `news_refs` 里。
+         */
+        AdvicePayload: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "open_long" | "open_short" | "add" | "reduce" | "close" | "hold";
+            /** Confidence */
+            confidence?: string | null;
+            /** Entry High */
+            entry_high?: string | null;
+            /** Entry Low */
+            entry_low?: string | null;
+            /** News Refs */
+            news_refs: number[];
+            /** Reasons */
+            reasons: string[];
+            /** Sentiment */
+            sentiment?: ("bullish" | "neutral" | "bearish") | null;
+            /** Sentiment Score */
+            sentiment_score?: string | null;
+            /** Stop Price */
+            stop_price?: string | null;
+            /** Target Price */
+            target_price?: string | null;
         };
         /**
          * AgentConfigResponse
@@ -5143,7 +5229,7 @@ export interface components {
             /** Rsi 14 */
             rsi_14?: string | null;
             /** Trend */
-            trend?: ("bullish" | "bearish" | "neutral") | null;
+            trend?: ("bullish" | "neutral" | "bearish") | null;
         };
         /** DashboardWatchlistModule */
         DashboardWatchlistModule: {
@@ -5743,6 +5829,111 @@ export interface components {
             inst_type: "SPOT" | "SWAP";
             /** Series */
             series: components["schemas"]["IndicatorSeries"][];
+        };
+        /**
+         * InstrumentAdviceRequest
+         * @description 发起一次分析：周期、模板与是否强制重算。
+         *
+         *     `force=false` 时同一 `(inst_id, bar, prompt_hash)` 命中缓存直接返回，不调模型；
+         *     `force=true` 才重新分析并覆盖落库结果。`template_id` 当前只有内置的一版（`t1`），
+         *     未知标识返回 404，不静默退回默认。
+         * @example {
+         *       "bar": "1d",
+         *       "force": false,
+         *       "template_id": "t1"
+         *     }
+         */
+        InstrumentAdviceRequest: {
+            /**
+             * Bar
+             * @default 1d
+             * @enum {string}
+             */
+            bar: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+            /**
+             * Template Id
+             * @default t1
+             */
+            template_id: string;
+        };
+        /**
+         * InstrumentAdviceResponse
+         * @description 一次分析的结果；`cached=true` 表示这次没有调模型。
+         *
+         *     失败（超时、限流、回复无法解析）不返回本模型，而是可读的 HTTP 错误——页面据此
+         *     显示「分析失败，可重试」，不渲染半截数据。
+         * @example {
+         *       "advice": {
+         *         "action": "open_long",
+         *         "confidence": "0.62",
+         *         "entry_high": "30.3",
+         *         "entry_low": "29.4",
+         *         "news_refs": [
+         *           1,
+         *           2
+         *         ],
+         *         "reasons": [
+         *           "价格站上MA20并自低点反弹，短线趋势转强",
+         *           "RSI中性，未明显超买，仍有上行空间",
+         *           "新闻情绪偏多但波动风险高，轻仓并严格止损"
+         *         ],
+         *         "sentiment": "bullish",
+         *         "sentiment_score": "0.35",
+         *         "stop_price": "27",
+         *         "target_price": "34.5"
+         *       },
+         *       "as_of": "2026-11-30T16:00:00Z",
+         *       "cached": false,
+         *       "context": {
+         *         "atr20": "2.608",
+         *         "last": "30.15",
+         *         "ma20": "27.31",
+         *         "position_qty": "0.63",
+         *         "position_side": "long",
+         *         "rsi14": "51.63"
+         *       },
+         *       "elapsed_ms": 8220,
+         *       "entry_status": "below",
+         *       "generated_at": "2026-12-01T12:31:00Z",
+         *       "inst_id": "ASTS-USDT-SWAP",
+         *       "model": "group/flash",
+         *       "news_refs": [
+         *         {
+         *           "index": 1,
+         *           "published": "2026-12-01",
+         *           "title": "ASTS 与运营商达成新协议",
+         *           "url": "example.com/news/asts-deal"
+         *         }
+         *       ]
+         *     }
+         */
+        InstrumentAdviceResponse: {
+            advice: components["schemas"]["AdvicePayload"];
+            /** As Of */
+            as_of: string;
+            /** Cached */
+            cached: boolean;
+            context: components["schemas"]["AdviceContextPayload"];
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /**
+             * Entry Status
+             * @enum {string}
+             */
+            entry_status: "above" | "in_range" | "below" | "unknown";
+            /** Generated At */
+            generated_at: string;
+            /** Inst Id */
+            inst_id: string;
+            /** Model */
+            model: string;
+            /** News Refs */
+            news_refs: components["schemas"]["AdviceNewsRefItem"][];
         };
         /**
          * InstrumentAnalysisResponse
@@ -9774,7 +9965,7 @@ export interface components {
             rsi_14: string | null;
             strategy?: components["schemas"]["WatchlistStrategy"] | null;
             /** Trend */
-            trend: ("bullish" | "bearish" | "neutral") | null;
+            trend: ("bullish" | "neutral" | "bearish") | null;
             /** Volume 24H Quote */
             volume_24h_quote: string | null;
         };
@@ -11201,6 +11392,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstrumentDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_instrument_advice_api_instruments__inst_id__advice_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inst_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstrumentAdviceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstrumentAdviceResponse"];
                 };
             };
             /** @description Validation Error */

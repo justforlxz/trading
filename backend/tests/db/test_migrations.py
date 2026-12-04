@@ -17,7 +17,7 @@ from sqlalchemy import text
 
 # 导入即注册表元数据（与 `app.main` 的装配顺序一致），否则 `Base.metadata` 是空的。
 from app.activity import ActivityEventRow  # noqa: F401
-from app.agent import AgentDecisionRow  # noqa: F401
+from app.agent import AgentDecisionRow, InstrumentAdviceRow  # noqa: F401
 from app.alerts import AlertEventRow  # noqa: F401
 from app.backtest import (  # noqa: F401
     BacktestEquityRow,

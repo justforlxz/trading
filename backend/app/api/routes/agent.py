@@ -16,6 +16,9 @@
 - `POST /api/agent-decisions` 受理一批逐根决策生成，返回 `202` 与任务视图；超上限（默认
   500 根/批）在受理前就 400。
 - `GET /api/agent-decisions/{batch_id}` 查一个批次的进度：已生成 / 总数 / 失败数 / 缺失数。
+- `POST /api/instruments/{inst_id}/advice` 生成（或从缓存取回）一条结构化分析建议；
+  `force=false` 命中缓存时不调模型。失败（超时、限流、回复无法解析）返回可读的 HTTP
+  错误，不返回半截数据——页面据此显示「分析失败，可重试」。
 """
 
 from __future__ import annotations
@@ -28,8 +31,10 @@ from fastapi import APIRouter, HTTPException, Request
 from app.agent import (
     AgentConfig,
     AgentTemplate,
+    InstrumentAdvice,
     PositionContext,
     PromptPreview,
+    generate_advice,
     list_templates,
     load_agent_config,
     plan_generation,
@@ -38,7 +43,11 @@ from app.agent import (
     save_template,
     test_connection,
 )
+from app.api.mapping import optional_decimal_str
 from app.api.schemas import (
+    AdviceContextPayload,
+    AdviceNewsRefItem,
+    AdvicePayload,
     AgentConfigResponse,
     AgentConfigTestResponse,
     AgentConfigUpdate,
@@ -51,6 +60,8 @@ from app.api.schemas import (
     AgentTemplatePreviewRequest,
     AgentTemplatePreviewResponse,
     AgentTemplateUpdate,
+    InstrumentAdviceRequest,
+    InstrumentAdviceResponse,
 )
 from app.core import DataUnavailable
 from app.jobs import AgentDecisionQueue, GenerationJobView
@@ -290,4 +301,68 @@ def _response(config: AgentConfig) -> AgentConfigResponse:
         retry_backoff_seconds=config.retry_backoff_seconds,
         batch_bar_limit=config.batch_bar_limit,
         api_key_configured=config.api_key_configured,
+    )
+
+
+@agent_router.post(
+    "/instruments/{inst_id}/advice",
+    response_model=InstrumentAdviceResponse,
+)
+def post_instrument_advice(
+    inst_id: str,
+    payload: InstrumentAdviceRequest,
+) -> InstrumentAdviceResponse:
+    """生成或取回一条分析建议；`force=false` 命中缓存时不调模型。"""
+
+    return _advice_response(
+        generate_advice(
+            inst_id=inst_id,
+            bar=payload.bar,
+            template_id=payload.template_id,
+            force=payload.force,
+        )
+    )
+
+
+def _advice_response(advice: InstrumentAdvice) -> InstrumentAdviceResponse:
+    """域结果 → 响应模型；价位以十进制字符串承载，缺失保持 `null`。"""
+
+    decision = advice.decision
+    return InstrumentAdviceResponse(
+        inst_id=advice.inst_id,
+        as_of=advice.as_of,
+        advice=AdvicePayload(
+            action=decision.action,
+            confidence=optional_decimal_str(decision.confidence),
+            entry_low=optional_decimal_str(decision.entry_low),
+            entry_high=optional_decimal_str(decision.entry_high),
+            stop_price=optional_decimal_str(decision.stop_price),
+            target_price=optional_decimal_str(decision.target_price),
+            sentiment=decision.sentiment,
+            sentiment_score=optional_decimal_str(decision.sentiment_score),
+            reasons=list(decision.reasons),
+            news_refs=list(decision.news_refs),
+        ),
+        entry_status=advice.entry_status,
+        news_refs=[
+            AdviceNewsRefItem(
+                index=ref.index,
+                title=ref.title,
+                url=ref.url,
+                published=ref.published,
+            )
+            for ref in advice.news_refs
+        ],
+        context=AdviceContextPayload(
+            last=advice.context.last,
+            atr20=advice.context.atr20,
+            ma20=advice.context.ma20,
+            rsi14=advice.context.rsi14,
+            position_side=advice.context.position_side,
+            position_qty=advice.context.position_qty,
+        ),
+        model=advice.model,
+        elapsed_ms=advice.elapsed_ms,
+        cached=advice.cached,
+        generated_at=advice.generated_at,
     )

@@ -608,6 +608,211 @@
         "title": "ActivityListResponse",
         "type": "object"
       },
+      "AdviceContextPayload": {
+        "description": "这次分析的输入快照；缺值统一是短横 `--`，因此全部用字符串承载。",
+        "properties": {
+          "atr20": {
+            "title": "Atr20",
+            "type": "string"
+          },
+          "last": {
+            "title": "Last",
+            "type": "string"
+          },
+          "ma20": {
+            "title": "Ma20",
+            "type": "string"
+          },
+          "position_qty": {
+            "title": "Position Qty",
+            "type": "string"
+          },
+          "position_side": {
+            "enum": [
+              "flat",
+              "long",
+              "short"
+            ],
+            "title": "Position Side",
+            "type": "string"
+          },
+          "rsi14": {
+            "title": "Rsi14",
+            "type": "string"
+          }
+        },
+        "required": [
+          "last",
+          "atr20",
+          "ma20",
+          "rsi14",
+          "position_side",
+          "position_qty"
+        ],
+        "title": "AdviceContextPayload",
+        "type": "object"
+      },
+      "AdviceNewsRefItem": {
+        "description": "建议引用的一条新闻；`index` 与提示词里的编号一一对应。",
+        "properties": {
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "published": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "title",
+          "url"
+        ],
+        "title": "AdviceNewsRefItem",
+        "type": "object"
+      },
+      "AdvicePayload": {
+        "description": "模型给出的结构化建议；价位与置信度以十进制字符串承载。\n\n`news_refs` 是提示词里新闻列表的编号，明细在响应的顶层 `news_refs` 里。",
+        "properties": {
+          "action": {
+            "enum": [
+              "open_long",
+              "open_short",
+              "add",
+              "reduce",
+              "close",
+              "hold"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "entry_high": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry High"
+          },
+          "entry_low": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Low"
+          },
+          "news_refs": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "News Refs",
+            "type": "array"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "sentiment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bullish",
+                  "neutral",
+                  "bearish"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentiment"
+          },
+          "sentiment_score": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentiment Score"
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Price"
+          },
+          "target_price": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Price"
+          }
+        },
+        "required": [
+          "action",
+          "reasons",
+          "news_refs"
+        ],
+        "title": "AdvicePayload",
+        "type": "object"
+      },
       "AgentConfigResponse": {
         "description": "生效中的端点配置；地址与模型是合并了环境变量兜底之后的值。",
         "examples": [
@@ -7282,8 +7487,8 @@
               {
                 "enum": [
                   "bullish",
-                  "bearish",
-                  "neutral"
+                  "neutral",
+                  "bearish"
                 ],
                 "type": "string"
               },
@@ -8871,6 +9076,158 @@
           "series"
         ],
         "title": "IndicatorSeriesResponse",
+        "type": "object"
+      },
+      "InstrumentAdviceRequest": {
+        "additionalProperties": false,
+        "description": "发起一次分析：周期、模板与是否强制重算。\n\n`force=false` 时同一 `(inst_id, bar, prompt_hash)` 命中缓存直接返回，不调模型；\n`force=true` 才重新分析并覆盖落库结果。`template_id` 当前只有内置的一版（`t1`），\n未知标识返回 404，不静默退回默认。",
+        "examples": [
+          {
+            "bar": "1d",
+            "force": false,
+            "template_id": "t1"
+          }
+        ],
+        "properties": {
+          "bar": {
+            "default": "1d",
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "4h",
+              "1d"
+            ],
+            "title": "Bar",
+            "type": "string"
+          },
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "template_id": {
+            "default": "t1",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Template Id",
+            "type": "string"
+          }
+        },
+        "title": "InstrumentAdviceRequest",
+        "type": "object"
+      },
+      "InstrumentAdviceResponse": {
+        "description": "一次分析的结果；`cached=true` 表示这次没有调模型。\n\n失败（超时、限流、回复无法解析）不返回本模型，而是可读的 HTTP 错误——页面据此\n显示「分析失败，可重试」，不渲染半截数据。",
+        "examples": [
+          {
+            "advice": {
+              "action": "open_long",
+              "confidence": "0.62",
+              "entry_high": "30.3",
+              "entry_low": "29.4",
+              "news_refs": [
+                1,
+                2
+              ],
+              "reasons": [
+                "价格站上MA20并自低点反弹，短线趋势转强",
+                "RSI中性，未明显超买，仍有上行空间",
+                "新闻情绪偏多但波动风险高，轻仓并严格止损"
+              ],
+              "sentiment": "bullish",
+              "sentiment_score": "0.35",
+              "stop_price": "27",
+              "target_price": "34.5"
+            },
+            "as_of": "2026-11-30T16:00:00Z",
+            "cached": false,
+            "context": {
+              "atr20": "2.608",
+              "last": "30.15",
+              "ma20": "27.31",
+              "position_qty": "0.63",
+              "position_side": "long",
+              "rsi14": "51.63"
+            },
+            "elapsed_ms": 8220,
+            "entry_status": "below",
+            "generated_at": "2026-12-01T12:31:00Z",
+            "inst_id": "ASTS-USDT-SWAP",
+            "model": "group/flash",
+            "news_refs": [
+              {
+                "index": 1,
+                "published": "2026-12-01",
+                "title": "ASTS 与运营商达成新协议",
+                "url": "example.com/news/asts-deal"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "advice": {
+            "$ref": "#/components/schemas/AdvicePayload"
+          },
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "cached": {
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "context": {
+            "$ref": "#/components/schemas/AdviceContextPayload"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "entry_status": {
+            "enum": [
+              "above",
+              "in_range",
+              "below",
+              "unknown"
+            ],
+            "title": "Entry Status",
+            "type": "string"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "inst_id": {
+            "title": "Inst Id",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "news_refs": {
+            "items": {
+              "$ref": "#/components/schemas/AdviceNewsRefItem"
+            },
+            "title": "News Refs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "inst_id",
+          "as_of",
+          "advice",
+          "entry_status",
+          "news_refs",
+          "context",
+          "model",
+          "elapsed_ms",
+          "cached",
+          "generated_at"
+        ],
+        "title": "InstrumentAdviceResponse",
         "type": "object"
       },
       "InstrumentAnalysisResponse": {
@@ -17620,8 +17977,8 @@
               {
                 "enum": [
                   "bullish",
-                  "bearish",
-                  "neutral"
+                  "neutral",
+                  "bearish"
                 ],
                 "type": "string"
               },
@@ -20044,6 +20401,59 @@
         "summary": "Get Instrument",
         "tags": [
           "instruments"
+        ]
+      }
+    },
+    "/api/instruments/{inst_id}/advice": {
+      "post": {
+        "description": "生成或取回一条分析建议；`force=false` 命中缓存时不调模型。",
+        "operationId": "post_instrument_advice_api_instruments__inst_id__advice_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "inst_id",
+            "required": true,
+            "schema": {
+              "title": "Inst Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstrumentAdviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstrumentAdviceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Instrument Advice",
+        "tags": [
+          "agent"
         ]
       }
     },

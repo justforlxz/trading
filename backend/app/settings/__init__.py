@@ -17,6 +17,7 @@ from app.settings.service import (
     apply_saved_settings,
     load_settings,
     normalize_homepage_pinned,
+    read_settings,
     save_settings,
 )
 
@@ -34,5 +35,6 @@ __all__ = [
     "apply_saved_settings",
     "load_settings",
     "normalize_homepage_pinned",
+    "read_settings",
     "save_settings",
 ]

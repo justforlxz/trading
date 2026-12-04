@@ -9,8 +9,13 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.agent import BARS_COUNT_RANGE, DEFAULT_BARS_COUNT
+from app.api.schemas.common import Bar, UtcDatetime
 from app.settings import (
     AGENT_MAX_CONCURRENCY_RANGE,
     AGENT_MAX_RETRIES_RANGE,
@@ -22,6 +27,12 @@ __all__ = [
     "AgentConfigResponse",
     "AgentConfigTestResponse",
     "AgentConfigUpdate",
+    "AgentPositionPreview",
+    "AgentTemplateItem",
+    "AgentTemplateListResponse",
+    "AgentTemplatePreviewRequest",
+    "AgentTemplatePreviewResponse",
+    "AgentTemplateUpdate",
 ]
 
 
@@ -115,3 +126,223 @@ class AgentConfigTestResponse(BaseModel):
             ]
         }
     )
+
+
+# ---------------------------------------------------------------- 提示词模板
+
+_TEMPLATE_EXAMPLE = {
+    "id": "t1",
+    "name": "默认",
+    "version": 3,
+    "system": "你是量化交易助手。只输出 JSON，不要解释。",
+    "user": (
+        "标的 {{inst_id}}，周期 {{bar}}，当前时间 {{as_of}}。\n"
+        "行情（最近 {{bars_count}} 根，由早到晚）：\n"
+        "{{bars_table}}\n"
+        "ATR20={{atr20}}；建议止损 {{default_stop_mult}}×ATR20、"
+        "止盈 {{default_tp_mult}}×ATR20。\n"
+        "{{contract}}"
+    ),
+    "bars_count": DEFAULT_BARS_COUNT,
+}
+
+_PREVIEW_EXAMPLE = {
+    "template_id": "t1",
+    "template_version": 3,
+    "inst_id": "BTC-USDT",
+    "bar": "1d",
+    "as_of": "2026-11-30T16:00:00Z",
+    "system": "你是量化交易助手。只输出 JSON，不要解释。",
+    "user": (
+        "标的 BTC-USDT（BTC-USDT，SPOT），周期 1d，当前时间 2026-11-30T16:00:00Z（UTC）。\n"
+        "当前持仓：flat 0，成本 --，浮盈亏 --，权益 10000。\n"
+        "行情（最近 20 根，由早到晚，每行：时间 开 高 低 收 量）：\n"
+        "2026-11-30 16:00 67900 68420.5 67780 68153.2 1234.5678\n"
+        "ATR20=1204.35（占价 1.77%），MA20=67310.4，MA60=65120.8，RSI14=58.42。\n"
+        "风控约定：单笔权重上限 0.35；建议止损 1.0×ATR20、止盈 2.0×ATR20（1:2 盈亏比）。\n"
+        "输出契约：只输出一个 JSON 对象，不要 Markdown 代码块，不要额外文字。"
+    ),
+    "variables": {
+        "inst_id": "BTC-USDT",
+        "display_symbol": "BTC-USDT",
+        "inst_type": "SPOT",
+        "bar": "1d",
+        "quote_ccy": "USDT",
+        "as_of": "2026-11-30T16:00:00Z",
+        "last_open": "67900",
+        "last_high": "68420.5",
+        "last_low": "67780",
+        "last_close": "68153.2",
+        "last_volume": "1234.5678",
+        "change_pct": "1.25",
+        "bars_table": "2026-11-30 16:00 67900 68420.5 67780 68153.2 1234.5678",
+        "bars_count": "20",
+        "atr20": "1204.35",
+        "atr_pct": "1.77",
+        "ma20": "67310.4",
+        "ma60": "65120.8",
+        "rsi14": "58.42",
+        "macd": "312.5",
+        "boll_upper": "69500",
+        "boll_lower": "65120",
+        "position_side": "flat",
+        "position_qty": "0",
+        "avg_cost": "--",
+        "unrealized_pnl": "--",
+        "equity": "10000",
+        "max_weight": "0.35",
+        "default_stop_mult": "1.0",
+        "default_tp_mult": "2.0",
+        "contract": "输出契约：只输出一个 JSON 对象，不要 Markdown 代码块，不要额外文字。",
+    },
+    "variables_used": [
+        "as_of",
+        "atr_pct",
+        "atr20",
+        "avg_cost",
+        "bar",
+        "bars_count",
+        "bars_table",
+        "change_pct",
+        "contract",
+        "default_stop_mult",
+        "default_tp_mult",
+        "display_symbol",
+        "equity",
+        "inst_id",
+        "inst_type",
+        "last_close",
+        "last_high",
+        "last_low",
+        "last_open",
+        "last_volume",
+        "ma20",
+        "ma60",
+        "macd",
+        "max_weight",
+        "position_qty",
+        "position_side",
+        "quote_ccy",
+        "rsi14",
+        "unrealized_pnl",
+    ],
+    "prompt_hash": ("348b85aa1b0db6890f7c2f0e5f0d1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f"),
+    "fetch_ms": 9,
+    "render_ms": 3,
+    "model_calls": 0,
+    "db_writes": 0,
+}
+
+
+class AgentTemplateItem(BaseModel):
+    """一份提示词模板：两段正文、行情根数与版本号。
+
+    `version` 只在正文真正变化时递增；决策记录用它回答「当时用的是哪一版提示词」。
+    """
+
+    id: str
+    name: str
+    version: int
+    system: str
+    user: str
+    bars_count: int
+
+    model_config = ConfigDict(json_schema_extra={"examples": [_TEMPLATE_EXAMPLE]})
+
+
+class AgentTemplateListResponse(BaseModel):
+    """设置页模板列表；一条都没配时返回内置默认模板，列表不为空。"""
+
+    templates: list[AgentTemplateItem]
+
+    model_config = ConfigDict(json_schema_extra={"examples": [{"templates": [_TEMPLATE_EXAMPLE]}]})
+
+
+class AgentTemplateUpdate(BaseModel):
+    """保存一份模板；不提交的字段不由本接口改写。
+
+    `bars_count` 的区间与领域层共用一份常量（10~500，默认 60）：接口放行一个越界值，
+    读侧又会把它默默收紧回来，两处各写一遍迟早会不一致。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(default="", max_length=128)
+    system: str = Field(default="", max_length=8000)
+    user: str = Field(..., min_length=1, max_length=16000)
+    bars_count: int = Field(
+        default=DEFAULT_BARS_COUNT,
+        ge=BARS_COUNT_RANGE[0],
+        le=BARS_COUNT_RANGE[1],
+    )
+
+
+class AgentPositionPreview(BaseModel):
+    """预览用的持仓语境；不传就是空仓（`flat`、数量 0）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    side: Literal["flat", "long", "short"] = "flat"
+    qty: Decimal = Decimal(0)
+    avg_cost: Decimal | None = None
+    unrealized_pnl: Decimal | None = None
+    equity: Decimal | None = None
+
+
+class AgentTemplatePreviewRequest(BaseModel):
+    """渲染一次模板：给定模板、标的、周期与时间点，不调用模型、不落库。"""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {
+                    "template_id": "t1",
+                    "inst_id": "BTC-USDT",
+                    "bar": "1d",
+                    "as_of": "2026-11-30T16:00:00Z",
+                    "position": {"side": "flat", "qty": "0"},
+                }
+            ]
+        },
+    )
+
+    template_id: str = Field(..., min_length=1, max_length=64)
+    inst_id: str = Field(..., min_length=1, max_length=64)
+    bar: Bar = "1d"
+    #: 预览的时间点：只用 `open_time <= as_of` 的 K 线，未来数据进不了提示词。
+    as_of: UtcDatetime
+    position: AgentPositionPreview | None = None
+
+
+class AgentTemplatePreviewResponse(BaseModel):
+    """一次预览的结果：最终文本、每个变量的解析值、hash 与两段耗时。
+
+    `model_calls` 与 `db_writes` 恒为 0，是「不调模型、不落库」的自证：预览只读已落库
+    的 K 线与设置文档，渲染本身是纯函数。
+    """
+
+    template_id: str
+    template_version: int
+    inst_id: str
+    bar: str
+    as_of: UtcDatetime
+    system: str
+    user: str
+    #: 变量名 → 渲染用的字符串值；数值已按定点格式序列化。
+    variables: dict[str, str]
+    #: 渲染后文本真正用到的变量（含自动追加的 `contract`）。
+    variables_used: list[str]
+    #: 对渲染后文本取 sha256；改模板或改数据都会换值。
+    prompt_hash: str
+    #: 取数耗时（读设置、读标的、读 K 线），不含渲染。
+    fetch_ms: int
+    #: 渲染耗时（构造变量 + 替换占位 + 取 hash）。
+    render_ms: int
+    #: 本次预览的模型调用次数，恒为 0。
+    model_calls: int
+    #: 本次预览的数据库写入次数，恒为 0。
+    db_writes: int
+
+    model_config = ConfigDict(json_schema_extra={"examples": [_PREVIEW_EXAMPLE]})

@@ -49,6 +49,7 @@ __all__ = [
     "BacktestSweepResponse",
     "BacktestTargets",
     "BacktestTrade",
+    "BacktestTradeFill",
     "BacktestTradeListResponse",
     "CandleBackfillInstrument",
     "CandleBackfillJobItem",
@@ -239,6 +240,27 @@ class BacktestTrade(BaseModel):
     #: 净盈亏 = 价格盈亏 − 手续费；资金费按组合记账，逐腿拆分前为 null。
     net_pnl: DecimalString
     reason: str
+
+
+class BacktestTradeFill(BacktestTrade):
+    """买卖记录的一行：默认是一条成交腿，`view=trade` 时是一笔完整交易。
+
+    `kind` / `time` / `direction` / `price` / `amount` 描述这一腿（开仓或平仓）；其余
+    字段来自它所属的整笔交易——盈亏与手续费本来就是整笔交易的账，表格只在平仓行显示，
+    因此不在两腿之间拆分。`view=trade` 时这几个腿字段为 null，其余字段与改动前逐字
+    一致：交易明细页与 CSV 导出读的还是同一组字段。
+    """
+
+    #: 腿名；`view=trade`（一笔交易一行）时为 null。
+    kind: Literal["entry", "exit"] | None = None
+    #: 这一腿的成交时刻。
+    time: UtcDatetime | None = None
+    #: 这一腿的买卖方向：多头开仓买入、平仓卖出，空头相反。
+    direction: Literal["buy", "sell"] | None = None
+    #: 这一腿的成交价。
+    price: DecimalString | None = None
+    #: 这一腿的成交金额（成交价 × 数量）。
+    amount: DecimalString | None = None
 
 
 class EquityPoint(BaseModel):
@@ -471,8 +493,15 @@ class BacktestReplayResponse(BaseModel):
 
 
 class BacktestTradeListResponse(BaseModel):
+    """交易明细分页：`view=fill` 一腿一行（买卖记录表），`view=trade` 一笔交易一行。
+
+    默认视图把每笔完整交易拆成开仓与平仓两条腿，按成交时刻排序，`total` 是腿数；需要
+    一笔交易一行时传 `view=trade`，除腿字段为空外，字段与改动前逐字一致。
+    """
+
     run_id: str
-    items: list[BacktestTrade]
+    view: Literal["fill", "trade"] = "fill"
+    items: list[BacktestTradeFill]
     total: int
     limit: int
     offset: int
@@ -482,9 +511,15 @@ class BacktestTradeListResponse(BaseModel):
             "examples": [
                 {
                     "run_id": "bt_0001",
+                    "view": "fill",
                     "items": [
                         {
                             "trade_id": "tr_0001",
+                            "kind": "exit",
+                            "time": "2026-11-08T00:00:00Z",
+                            "direction": "sell",
+                            "price": "103",
+                            "amount": "888.89",
                             "product_key": "XAAPL",
                             "inst_id": "XAAPL-USDT",
                             "inst_type": "SPOT",

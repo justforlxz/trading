@@ -34,13 +34,35 @@ const SELL: FillRow = {
   future: true,
 };
 
-function render(cursor = 3, rows: FillRow[] = [BUY, SELL]): string {
+/** 一页 20 行：行数由后端分页决定，这里只是把后端给的那一页铺出来。 */
+function pageOf(count: number): FillRow[] {
+  return Array.from({ length: count }, (_unused, position) => ({
+    ...BUY,
+    key: `tr-${position}-entry`,
+    index: position,
+  }));
+}
+
+type RenderOptions = {
+  cursor?: number;
+  rows?: FillRow[];
+  total?: number;
+  offset?: number;
+  error?: string | null;
+};
+
+function render(options: RenderOptions = {}): string {
   return renderToStaticMarkup(
     createElement(ReplayTradesTable, {
-      rows,
+      rows: options.rows ?? [BUY, SELL],
       instId: "XAAPL-USDT",
-      cursor,
+      cursor: options.cursor ?? 3,
       onSelect: () => undefined,
+      total: options.total ?? 2,
+      limit: 20,
+      offset: options.offset ?? 0,
+      onPageChange: () => undefined,
+      error: options.error ?? null,
     }),
   );
 }
@@ -90,17 +112,44 @@ describe("买卖表", () => {
     expect(html).toContain("871.63");
     expect(html).toContain("17.26");
     expect(html).toContain("0.87");
-    // 开仓行的盈亏列是破折号，卖出行的盈亏是正数。
+    // 开仓行的两列都是破折号。
     expect(html.match(/—/g) ?? []).toHaveLength(2);
-    expect(html).toContain("共 2 笔，已发生 1 笔");
+  });
+
+  it("一页只铺后端给的那 20 行，并报出总条数与当前页", () => {
+    const html = render({ rows: pageOf(20), total: 190, offset: 0 });
+
+    expect(html.match(/style="height:41px/g) ?? []).toHaveLength(20);
+    expect(html).toContain("XAAPL-USDT · 共 190 条");
+    expect(html).toContain("第 1 / 10 页");
+  });
+
+  it("最后一页只有 10 行，页码跟着偏移走", () => {
+    const html = render({ rows: pageOf(10), total: 190, offset: 180 });
+
+    expect(html.match(/style="height:41px/g) ?? []).toHaveLength(10);
+    expect(html).toContain("第 10 / 10 页");
+  });
+
+  it("表体固定 380px 高并自己滚动，不把整页撑长", () => {
+    const html = render({ rows: pageOf(20), total: 190 });
+
+    expect(html).toContain("max-h-[380px]");
+    expect(html).toContain("overflow-auto");
   });
 
   it("没有成交时给出明确的空行，而不是空白表格", () => {
-    const html = render(0, []);
+    const html = render({ rows: [], total: 0 });
 
-    expect(html).toContain("这次回测没有成交。");
+    expect(html).toContain("本页没有成交。");
     // React 的 SSR 输出保留 `colSpan` 的驼峰写法，所以按不区分大小写匹配。
     expect(html).toMatch(/colspan="8"/i);
-    expect(html).toContain("共 0 笔，已发生 0 笔");
+  });
+
+  it("读取失败只显示原因，不铺上一页的旧行", () => {
+    const html = render({ rows: [BUY], total: 2, error: "买卖记录加载失败" });
+
+    expect(html).toContain("买卖记录加载失败");
+    expect(html).not.toContain('data-testid="replay-trades"');
   });
 });

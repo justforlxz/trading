@@ -12,7 +12,8 @@ from __future__ import annotations
 import csv
 import io
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import zip_longest
@@ -20,7 +21,8 @@ from math import sin
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
+from sqlalchemy.engine import Engine
 
 from app.api.mapping import decimal_str
 from app.api.schemas.common import DECIMAL_PATTERN
@@ -778,20 +780,24 @@ def test_replay_points_are_contiguous_and_trade_events_use_the_same_index(
 
 
 def test_trade_filters_and_pagination(client: TestClient, version_id: str) -> None:
+    """整笔交易视图：方向、盈亏结果与标的三项筛选与分页仍按一笔交易一行。"""
+
     summary = run_single(client, version_id)
-    trades = client.get(f"/api/backtests/{summary['run_id']}/trades").json()
+    trades = client.get(
+        f"/api/backtests/{summary['run_id']}/trades", params={"view": "trade"}
+    ).json()
     all_items = trades["items"]
 
     for side in ("long", "short"):
         filtered = client.get(
-            f"/api/backtests/{summary['run_id']}/trades", params={"side": side}
+            f"/api/backtests/{summary['run_id']}/trades", params={"side": side, "view": "trade"}
         ).json()
         assert filtered["items"] == [item for item in all_items if item["side"] == side]
         assert filtered["total"] == len(filtered["items"])
 
     for result in ("profit", "loss"):
         filtered = client.get(
-            f"/api/backtests/{summary['run_id']}/trades", params={"result": result}
+            f"/api/backtests/{summary['run_id']}/trades", params={"result": result, "view": "trade"}
         ).json()
         expected = [
             item
@@ -803,17 +809,173 @@ def test_trade_filters_and_pagination(client: TestClient, version_id: str) -> No
         assert filtered["items"] == expected
 
     filtered = client.get(
-        f"/api/backtests/{summary['run_id']}/trades", params={"inst_id": "ETH-USDT"}
+        f"/api/backtests/{summary['run_id']}/trades",
+        params={"inst_id": "ETH-USDT", "view": "trade"},
     ).json()
     assert filtered["items"] == []
     assert filtered["total"] == 0
 
     page = client.get(
-        f"/api/backtests/{summary['run_id']}/trades", params={"limit": 1, "offset": 1}
+        f"/api/backtests/{summary['run_id']}/trades",
+        params={"limit": 1, "offset": 1, "view": "trade"},
     ).json()
     assert page["items"] == all_items[1:2]
     assert page["total"] == len(all_items)
     assert (page["limit"], page["offset"]) == (1, 1)
+
+
+@contextmanager
+def _count_statements() -> Iterator[list[str]]:
+    """数一次请求发到库里的 SQL；用来证明分页在库里做，而不是取全量再切片。"""
+
+    issued: list[str] = []
+
+    def _record(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        issued.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", _record)
+    try:
+        yield issued
+    finally:
+        event.remove(Engine, "before_cursor_execute", _record)
+
+
+def test_trade_fills_paginate_one_leg_per_row(client: TestClient, version_id: str) -> None:
+    """默认视图一腿一行：`total` 是成交腿数（交易笔数的两倍），不是交易笔数。
+
+    每行仍带着整笔交易的字段（`entry_time` / `side` / `qty` / `entry_price` /
+    `exit_time` / `exit_price` / `pnl`），老调用方读的还是这些字段；`kind` /
+    `direction` / `time` / `price` / `amount` 描述这一腿。
+    """
+
+    summary = run_single(client, version_id)
+    run_id = summary["run_id"]
+    detail = client.get(f"/api/backtests/{run_id}").json()
+    legs = 2 * len(detail["trades"])
+    assert legs >= 2, "该场景至少要有一笔完成交易，否则验不出分页"
+
+    body = client.get(f"/api/backtests/{run_id}/trades", params={"limit": 1, "offset": 0}).json()
+
+    assert body["view"] == "fill"
+    assert body["total"] == legs
+    assert (body["limit"], body["offset"]) == (1, 0)
+    assert len(body["items"]) == 1
+    item = body["items"][0]
+    assert item["kind"] in {"entry", "exit"}
+    assert item["direction"] in {"buy", "sell"}
+    assert item["time"] is not None
+    assert item["amount"] == decimal_str(Decimal(item["price"]) * Decimal(item["qty"]))
+    for field in ("entry_time", "side", "qty", "entry_price", "exit_time", "exit_price", "pnl"):
+        assert item[field] is not None
+
+
+def test_trade_fill_pages_do_not_overlap_and_reach_the_last_leg(
+    client: TestClient, version_id: str
+) -> None:
+    """逐页翻到底：不重不漏，顺序按「成交时刻 → 交易标识 → 腿」稳定。"""
+
+    summary = run_single(client, version_id)
+    run_id = summary["run_id"]
+    detail = client.get(f"/api/backtests/{run_id}").json()
+    legs = 2 * len(detail["trades"])
+
+    collected: list[dict[str, object]] = []
+    offset = 0
+    while True:
+        page = client.get(
+            f"/api/backtests/{run_id}/trades", params={"limit": 1, "offset": offset}
+        ).json()
+        if not page["items"]:
+            break
+        assert page["total"] == legs
+        collected.extend(page["items"])
+        offset += len(page["items"])
+
+    assert len(collected) == legs
+    keys = [(item["time"], item["trade_id"], item["kind"]) for item in collected]
+    assert keys == sorted(keys)
+    assert len(set(keys)) == legs
+    # 每笔完整交易正好两条腿，且一进一出：翻页没有把哪条腿拆散或翻倍。
+    by_trade: dict[str, list[str]] = {}
+    for item in collected:
+        by_trade.setdefault(item["trade_id"], []).append(item["kind"])
+    assert len(by_trade) == len(detail["trades"])
+    assert all(sorted(kinds) == ["entry", "exit"] for kinds in by_trade.values())
+
+
+def test_trade_pages_are_cut_by_sql_not_in_memory(client: TestClient, version_id: str) -> None:
+    """分页由 SQL 的 LIMIT/OFFSET 完成：没有任何一条语句把交易表整表读出来。"""
+
+    summary = run_single(client, version_id)
+    with _count_statements() as issued:
+        body = client.get(
+            f"/api/backtests/{summary['run_id']}/trades", params={"limit": 2, "offset": 1}
+        ).json()
+
+    assert (body["limit"], body["offset"]) == (2, 1)
+    page_statements = [statement for statement in issued if " LIMIT " in statement.upper()]
+    assert len(page_statements) == 1
+    assert "backtest_trades" in page_statements[0]
+    assert " OFFSET " in page_statements[0].upper()
+    whole_table = [
+        statement
+        for statement in issued
+        if "backtest_trades" in statement
+        and " LIMIT " not in statement.upper()
+        and "COUNT(" not in statement.upper()
+    ]
+    assert whole_table == []
+
+
+@pytest.mark.parametrize(
+    ("params", "field"),
+    [
+        ({"limit": 0}, "limit"),
+        ({"limit": 9999}, "limit"),
+        ({"offset": -1}, "offset"),
+        ({"view": "legs"}, "view"),
+    ],
+)
+def test_trade_pagination_rejects_out_of_range_parameters(
+    client: TestClient, params: dict[str, object], field: str
+) -> None:
+    """非法分页参数一律 422，并指出是哪一项（`loc` 带着参数名）。"""
+
+    response = client.get("/api/backtests/bt_missing/trades", params=params)
+
+    assert response.status_code == 422, response.text
+    locations = [detail["loc"] for detail in response.json()["detail"]]
+    assert ["query", field] in locations
+
+
+def test_trade_view_keeps_one_row_per_trade(client: TestClient, version_id: str) -> None:
+    """`view=trade` 回到一笔交易一行：字段与分页口径与改动前一致。"""
+
+    summary = run_single(client, version_id)
+    run_id = summary["run_id"]
+    detail = client.get(f"/api/backtests/{run_id}").json()
+    total = len(detail["trades"])
+
+    body = client.get(f"/api/backtests/{run_id}/trades", params={"view": "trade"}).json()
+
+    assert body["view"] == "trade"
+    assert body["total"] == total
+    assert len(body["items"]) == total
+    # 整笔交易视图里没有「哪一腿」，腿字段一律为空。
+    assert all(item["kind"] is None for item in body["items"])
+    assert all(item["time"] is None for item in body["items"])
+    entry_times = [item["entry_time"] for item in body["items"]]
+    assert entry_times == sorted(entry_times)
+    assert {item["trade_id"] for item in body["items"]} == {
+        item["trade_id"] for item in detail["trades"]
+    }
 
 
 def test_trade_csv_has_bom_fixed_columns_and_escaping(client: TestClient, version_id: str) -> None:
@@ -1081,8 +1243,8 @@ def test_replay_trade_events_carry_the_fill_amount(client: TestClient, version_i
     replay = client.get(f"/api/backtests/{summary['run_id']}/replay").json()
 
     assert replay["trades"]
-    for event in replay["trades"]:
-        assert Decimal(event["amount"]) == Decimal(event["price"]) * Decimal(event["qty"])
+    for item in replay["trades"]:
+        assert Decimal(item["amount"]) == Decimal(item["price"]) * Decimal(item["qty"])
 
 
 def test_conditions_drive_the_trades(client: TestClient) -> None:

@@ -4029,11 +4029,190 @@
         "title": "BacktestTrade",
         "type": "object"
       },
+      "BacktestTradeFill": {
+        "description": "买卖记录的一行：默认是一条成交腿，`view=trade` 时是一笔完整交易。\n\n`kind` / `time` / `direction` / `price` / `amount` 描述这一腿（开仓或平仓）；其余\n字段来自它所属的整笔交易——盈亏与手续费本来就是整笔交易的账，表格只在平仓行显示，\n因此不在两腿之间拆分。`view=trade` 时这几个腿字段为 null，其余字段与改动前逐字\n一致：交易明细页与 CSV 导出读的还是同一组字段。",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "buy",
+                  "sell"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
+          "entry_price": {
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+            "title": "Entry Price",
+            "type": "string"
+          },
+          "entry_time": {
+            "title": "Entry Time",
+            "type": "string"
+          },
+          "exit_price": {
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+            "title": "Exit Price",
+            "type": "string"
+          },
+          "exit_time": {
+            "title": "Exit Time",
+            "type": "string"
+          },
+          "fee": {
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+            "title": "Fee",
+            "type": "string"
+          },
+          "funding": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Funding"
+          },
+          "inst_id": {
+            "title": "Inst Id",
+            "type": "string"
+          },
+          "inst_type": {
+            "enum": [
+              "SPOT",
+              "SWAP"
+            ],
+            "title": "Inst Type",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "entry",
+                  "exit"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "net_pnl": {
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+            "title": "Net Pnl",
+            "type": "string"
+          },
+          "pnl": {
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+            "title": "Pnl",
+            "type": "string"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "product_key": {
+            "title": "Product Key",
+            "type": "string"
+          },
+          "qty": {
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+            "title": "Qty",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "slippage": {
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+            "title": "Slippage",
+            "type": "string"
+          },
+          "time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time"
+          },
+          "trade_id": {
+            "title": "Trade Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_id",
+          "product_key",
+          "inst_id",
+          "inst_type",
+          "side",
+          "qty",
+          "entry_time",
+          "entry_price",
+          "exit_time",
+          "exit_price",
+          "fee",
+          "slippage",
+          "pnl",
+          "net_pnl",
+          "reason"
+        ],
+        "title": "BacktestTradeFill",
+        "type": "object"
+      },
       "BacktestTradeListResponse": {
+        "description": "交易明细分页：`view=fill` 一腿一行（买卖记录表），`view=trade` 一笔交易一行。\n\n默认视图把每笔完整交易拆成开仓与平仓两条腿，按成交时刻排序，`total` 是腿数；需要\n一笔交易一行时传 `view=trade`，除腿字段为空外，字段与改动前逐字一致。",
         "examples": [
           {
             "items": [
               {
+                "amount": "888.89",
+                "direction": "sell",
                 "entry_price": "101",
                 "entry_time": "2026-11-06T00:00:00Z",
                 "exit_price": "103",
@@ -4041,26 +4220,30 @@
                 "fee": "0.87",
                 "inst_id": "XAAPL-USDT",
                 "inst_type": "SPOT",
+                "kind": "exit",
                 "net_pnl": "16.39",
                 "pnl": "17.26",
+                "price": "103",
                 "product_key": "XAAPL",
                 "qty": "8.63",
                 "reason": "MA20 下穿 MA60",
                 "side": "long",
                 "slippage": "0.44",
+                "time": "2026-11-08T00:00:00Z",
                 "trade_id": "tr_0001"
               }
             ],
             "limit": 100,
             "offset": 0,
             "run_id": "bt_0001",
-            "total": 1
+            "total": 1,
+            "view": "fill"
           }
         ],
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/BacktestTrade"
+              "$ref": "#/components/schemas/BacktestTradeFill"
             },
             "title": "Items",
             "type": "array"
@@ -4080,6 +4263,15 @@
           "total": {
             "title": "Total",
             "type": "integer"
+          },
+          "view": {
+            "default": "fill",
+            "enum": [
+              "fill",
+              "trade"
+            ],
+            "title": "View",
+            "type": "string"
           }
         },
         "required": [
@@ -18682,7 +18874,7 @@
     },
     "/api/backtests/{run_id}/trades": {
       "get": {
-        "description": "按方向、盈亏结果与标的筛选交易明细，分页返回本页与总条数。",
+        "description": "买卖记录分页：默认一腿一行（`fill`），`view=trade` 回到一笔交易一行。\n\n`limit` 上限 200、`offset` 不小于 0：越界由查询校验直接返回 422 并指出是哪一项。\n两种视图的筛选与分页都在库里完成（`LIMIT/OFFSET`），`total` 给出筛选后的总行数，\n前端据此算页数；排序稳定，翻页不重不漏。",
         "operationId": "list_backtest_trades_api_backtests__run_id__trades_get",
         "parameters": [
           {
@@ -18691,6 +18883,20 @@
             "required": true,
             "schema": {
               "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "fill",
+              "enum": [
+                "fill",
+                "trade"
+              ],
+              "title": "View",
               "type": "string"
             }
           },
@@ -18750,7 +18956,7 @@
             "required": false,
             "schema": {
               "default": 100,
-              "maximum": 500,
+              "maximum": 200,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"

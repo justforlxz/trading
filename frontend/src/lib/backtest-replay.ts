@@ -12,8 +12,7 @@
 import type {
   BacktestChartCandle,
   BacktestReplayPoint,
-  BacktestReplayTrade,
-  BacktestTradeRow,
+  BacktestTradeFillRow,
 } from "./api";
 
 /** 画布宽度：与 K 线 + 累计收益两段的总高度（450）一起决定 viewBox 比例 760:450 ≈ 1.69。
@@ -381,33 +380,33 @@ export type FillRow = {
 };
 
 /**
- * 买卖表的行：每一笔成交一行，按时间轴顺序。
+ * 买卖表的行：接口给的成交腿 → 表格的一行，按成交时刻顺序。
  *
- * 手续费与盈亏在库里是「一笔完整交易一行」，不是每一笔成交一行，所以只在平仓行显示，
- * 开仓行写「—」并在表脚注明口径——把整笔手续费平摊到两行会让两行都错。
+ * 每行带着它所属整笔交易的盈亏与手续费（后端只在平仓行给数），表格因此不再需要另一份
+ * 交易明细。`time` 是这一腿的成交时刻，用它在回放时间轴上找对应的一根：找不到时
+ * `index` 为 -1，行照常显示，但点它不会把光标跳到别处。
  */
 export function fillRows(
   bars: ReplayBar[],
-  events: readonly BacktestReplayTrade[],
-  trades: readonly BacktestTradeRow[],
+  items: readonly BacktestTradeFillRow[],
   cursor: number,
 ): FillRow[] {
-  const byTradeId = new Map(trades.map((trade) => [trade.trade_id, trade]));
-  return events.map((event) => {
-    const trade = byTradeId.get(event.trade_id);
-    const settled = event.kind === "exit" ? trade : undefined;
+  const indexByTime = new Map(bars.map((bar) => [bar.time, bar.index]));
+  return items.map((item) => {
+    const index = indexByTime.get(item.time) ?? -1;
+    const settled = item.kind === "exit";
     return {
-      key: `${event.trade_id}-${event.kind}`,
-      index: event.index,
-      time: shortMoment(bars[event.index]?.time ?? ""),
-      side: event.side,
-      sideLabel: event.side === "buy" ? "买入" : "卖出",
-      price: event.price,
-      qty: event.qty,
-      amount: event.amount,
-      pnl: settled?.pnl ?? null,
-      fee: settled?.fee ?? null,
-      future: event.index > cursor,
+      key: `${item.trade_id}-${item.kind}`,
+      index,
+      time: shortMoment(item.time),
+      side: item.direction,
+      sideLabel: item.direction === "buy" ? "买入" : "卖出",
+      price: item.price,
+      qty: item.qty,
+      amount: item.amount,
+      pnl: settled ? item.pnl : null,
+      fee: settled ? item.fee : null,
+      future: index > cursor,
     };
   });
 }

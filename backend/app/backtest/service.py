@@ -32,7 +32,7 @@ from types import MappingProxyType
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import Numeric, Select, cast, func, literal, select, union_all
 from sqlalchemy.orm import Session
 
 from app.activity import record_activity
@@ -67,6 +67,8 @@ __all__ = [
     "latest_linked_backtests",
     "latest_run",
     "list_runs",
+    "list_trade_fills",
+    "list_trades",
     "result_hash_of",
     "save_run",
     "save_runs",
@@ -178,6 +180,35 @@ class BacktestRunRecord:
     trades: tuple[ClosedTrade, ...]
     equity: tuple[EquityPoint, ...]
     exposure: tuple[ExposurePoint, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TradeFill:
+    """成交腿：一笔完整交易的开仓腿或平仓腿。
+
+    `trade` 是这一腿所属的整笔交易。表格把盈亏与手续费记在平仓行，这些数值本来就是
+    整笔交易的账，因此腿与整笔交易一起给出，读的一端不必再取一次交易明细。
+    """
+
+    trade: ClosedTrade
+    #: `entry` 开仓腿 / `exit` 平仓腿。
+    kind: str
+
+
+@dataclass(frozen=True, slots=True)
+class TradePage:
+    """按整笔交易分页的一页；`total` 是筛选后的交易笔数。"""
+
+    trades: tuple[ClosedTrade, ...]
+    total: int
+
+
+@dataclass(frozen=True, slots=True)
+class TradeFillPage:
+    """按成交腿分页的一页；`total` 是筛选后的腿数（每笔完成交易两条腿）。"""
+
+    fills: tuple[TradeFill, ...]
+    total: int
 
 
 def data_fingerprint(
@@ -439,6 +470,150 @@ def get_run(run_id: str) -> BacktestRunRecord | None:
             )
         )
     return _record(row, trade_rows, equity_rows, version_id)
+
+
+def list_trades(
+    run_id: str,
+    *,
+    side: str | None = None,
+    result: str | None = None,
+    inst_id: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> TradePage | None:
+    """按整笔交易分页：筛选与 `LIMIT/OFFSET` 都在库里做，运行不存在返回 `None`。
+
+    排序是 `entry_time, trade_id`：只按开仓时刻排，同一时刻有多笔时翻页会重复或漏行。
+    """
+
+    conditions = _trade_conditions(run_id, side=side, result=result, inst_id=inst_id)
+    statement = (
+        select(BacktestTradeRow)
+        .where(*conditions)
+        .order_by(BacktestTradeRow.entry_time, BacktestTradeRow.trade_id)
+        .limit(limit)
+        .offset(offset)
+    )
+    count = select(func.count()).select_from(BacktestTradeRow).where(*conditions)
+    with session_scope() as session:
+        if session.get(BacktestRunRow, run_id) is None:
+            return None
+        rows = session.scalars(statement).all()
+        total = session.scalar(count) or 0
+    return TradePage(trades=tuple(_closed_trade(row) for row in rows), total=total)
+
+
+def list_trade_fills(
+    run_id: str,
+    *,
+    side: str | None = None,
+    result: str | None = None,
+    inst_id: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> TradeFillPage | None:
+    """按成交腿分页：一条腿一行，按成交时刻排序。
+
+    一条腿在库里不是一个行，而是完整交易的两个时刻之一，所以分页用 `UNION ALL` 把开仓
+    与平仓各取一遍再排序、切页。`LIMIT/OFFSET` 作用在这个并集上，读回的还是库里的行，
+    不是把整张表读进内存再切片。
+
+    排序是 `moment, trade_id, kind`：同一时刻有多笔时用交易标识与腿名定序，翻页才稳定。
+    """
+
+    conditions = _trade_conditions(run_id, side=side, result=result, inst_id=inst_id)
+    entry = _fill_branch("entry", BacktestTradeRow.entry_time).where(*conditions)
+    closed = _fill_branch("exit", BacktestTradeRow.exit_time).where(*conditions)
+    fills = union_all(entry, closed).subquery()
+    statement = (
+        select(fills)
+        .order_by(fills.c.moment, fills.c.row_id, fills.c.kind)
+        .limit(limit)
+        .offset(offset)
+    )
+    count = select(func.count()).select_from(fills)
+    with session_scope() as session:
+        if session.get(BacktestRunRow, run_id) is None:
+            return None
+        rows = session.execute(statement).all()
+        total = session.scalar(count) or 0
+    return TradeFillPage(
+        fills=tuple(TradeFill(trade=_closed_trade(row), kind=row.kind) for row in rows),
+        total=total,
+    )
+
+
+def _fill_branch(kind: str, moment: Any) -> Select[Any]:
+    """并集的一半：整笔交易的字段 + 这一腿是开仓还是平仓 + 这一腿的时刻。
+
+    两半的列名与类型必须完全一致，`UNION ALL` 才拼得起来。`row_id` 是库里的稳定标识，
+    只用来在同一时刻给多条腿定序，不返回给调用方。
+    """
+
+    return select(
+        BacktestTradeRow.trade_id.label("row_id"),
+        BacktestTradeRow.product_key,
+        BacktestTradeRow.inst_id,
+        BacktestTradeRow.inst_type,
+        BacktestTradeRow.side,
+        BacktestTradeRow.qty,
+        BacktestTradeRow.entry_time,
+        BacktestTradeRow.entry_price,
+        BacktestTradeRow.exit_time,
+        BacktestTradeRow.exit_price,
+        BacktestTradeRow.fee,
+        BacktestTradeRow.slippage,
+        BacktestTradeRow.pnl,
+        BacktestTradeRow.reason,
+        literal(kind).label("kind"),
+        moment.label("moment"),
+    )
+
+
+def _trade_conditions(
+    run_id: str,
+    *,
+    side: str | None,
+    result: str | None,
+    inst_id: str | None,
+) -> list[Any]:
+    """筛选条件：方向与标的是列比较，盈亏结果要看「价格盈亏 − 手续费」的大小。
+
+    `pnl` / `fee` 按项目口径存定点数文本，比较前先转成数值列：两列都是合法十进制文本，
+    转换不会失败；在 Python 里筛会让分页失去意义（先取全量再切片）。
+    """
+
+    conditions: list[Any] = [BacktestTradeRow.run_id == run_id]
+    if side is not None:
+        conditions.append(BacktestTradeRow.side == side)
+    if inst_id is not None:
+        conditions.append(BacktestTradeRow.inst_id == inst_id)
+    net = cast(BacktestTradeRow.pnl, Numeric) - cast(BacktestTradeRow.fee, Numeric)
+    if result == "profit":
+        conditions.append(net > 0)
+    elif result == "loss":
+        conditions.append(net < 0)
+    return conditions
+
+
+def _closed_trade(row: Any) -> ClosedTrade:
+    """交易表的一行 → 逐腿交易的域记录；定点数与时间在这里还原成 `Decimal` 与 UTC。"""
+
+    return ClosedTrade(
+        product_key=row.product_key,
+        inst_id=row.inst_id,
+        inst_type=row.inst_type,
+        side=row.side,
+        qty=Decimal(row.qty),
+        entry_price=Decimal(row.entry_price),
+        entry_time=_from_epoch(row.entry_time),
+        exit_price=Decimal(row.exit_price),
+        exit_time=_from_epoch(row.exit_time),
+        fee=Decimal(row.fee),
+        slippage=Decimal(row.slippage),
+        pnl=Decimal(row.pnl),
+        reason=row.reason,
+    )
 
 
 def result_hash_of(spec: BacktestSpec) -> str:
@@ -750,24 +925,7 @@ def _record(
         funding_total=Decimal(row.funding_total),
         result_hash=row.result_hash,
         created_at=_from_epoch(row.created_at),
-        trades=tuple(
-            ClosedTrade(
-                product_key=trade.product_key,
-                inst_id=trade.inst_id,
-                inst_type=trade.inst_type,
-                side=trade.side,
-                qty=Decimal(trade.qty),
-                entry_price=Decimal(trade.entry_price),
-                entry_time=_from_epoch(trade.entry_time),
-                exit_price=Decimal(trade.exit_price),
-                exit_time=_from_epoch(trade.exit_time),
-                fee=Decimal(trade.fee),
-                slippage=Decimal(trade.slippage),
-                pnl=Decimal(trade.pnl),
-                reason=trade.reason,
-            )
-            for trade in trade_rows
-        ),
+        trades=tuple(_closed_trade(trade) for trade in trade_rows),
         equity=tuple(
             EquityPoint(time=_from_epoch(point.time), equity=Decimal(point.equity))
             for point in equity_rows

@@ -10,6 +10,7 @@ import {
 } from "../../components/ui/card";
 import {
   ApiError,
+  BACKTEST_TRADES_PAGE_MAX,
   fetchBacktestTrades,
   fetchBacktestTradesCsv,
   type BacktestTradeFilters,
@@ -33,7 +34,8 @@ const HEADERS = [
   "原因",
 ];
 
-const PAGE_LIMIT = 500;
+/** 一页取到接口允许的最大条数：循环按 `total` 取完，页数越少往返越少。 */
+const PAGE_LIMIT = BACKTEST_TRADES_PAGE_MAX;
 
 export type BacktestTradesViewProps = {
   side: string;

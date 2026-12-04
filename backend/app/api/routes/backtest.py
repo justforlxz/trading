@@ -35,7 +35,7 @@ import io
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
@@ -64,6 +64,7 @@ from app.api.schemas import (
     BacktestRunListResponse,
     BacktestRunSummary,
     BacktestTrade,
+    BacktestTradeFill,
     BacktestTradeListResponse,
     CandleBackfillInstrument,
     CandleBackfillJobItem,
@@ -89,6 +90,8 @@ from app.backtest import (
     find_run_by_result_hash,
     get_run,
     list_runs,
+    list_trade_fills,
+    list_trades,
     rank_rows,
     result_hash_of,
     run_backtest,
@@ -555,21 +558,45 @@ def get_backtest_replay(run_id: str) -> BacktestReplayResponse:
 @backtest_router.get("/backtests/{run_id}/trades", response_model=BacktestTradeListResponse)
 def list_backtest_trades(
     run_id: str,
+    view: Literal["fill", "trade"] = Query("fill"),
     side: str | None = Query(None, pattern="^(long|short)$"),
     result: str | None = Query(None, pattern="^(profit|loss)$"),
     inst_id: str | None = Query(None),
-    limit: int = Query(100, ge=1, le=500),
+    limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> BacktestTradeListResponse:
-    """按方向、盈亏结果与标的筛选交易明细，分页返回本页与总条数。"""
+    """买卖记录分页：默认一腿一行（`fill`），`view=trade` 回到一笔交易一行。
 
-    record = _require_run(run_id)
-    filtered = _filter_trades(record, side=side, result=result, inst_id=inst_id)
-    page = filtered[offset : offset + limit]
+    `limit` 上限 200、`offset` 不小于 0：越界由查询校验直接返回 422 并指出是哪一项。
+    两种视图的筛选与分页都在库里完成（`LIMIT/OFFSET`），`total` 给出筛选后的总行数，
+    前端据此算页数；排序稳定，翻页不重不漏。
+    """
+
+    if view == "trade":
+        trades = list_trades(
+            run_id, side=side, result=result, inst_id=inst_id, limit=limit, offset=offset
+        )
+        if trades is None:
+            raise HTTPException(status_code=404, detail=f"未找到回测记录 {run_id}")
+        return BacktestTradeListResponse(
+            run_id=run_id,
+            view="trade",
+            items=[_trade_fill(trade) for trade in trades.trades],
+            total=trades.total,
+            limit=limit,
+            offset=offset,
+        )
+
+    fills = list_trade_fills(
+        run_id, side=side, result=result, inst_id=inst_id, limit=limit, offset=offset
+    )
+    if fills is None:
+        raise HTTPException(status_code=404, detail=f"未找到回测记录 {run_id}")
     return BacktestTradeListResponse(
-        run_id=record.run_id,
-        items=[_trade(trade) for trade in page],
-        total=len(filtered),
+        run_id=run_id,
+        view="fill",
+        items=[_fill(fill) for fill in fills.fills],
+        total=fills.total,
         limit=limit,
         offset=offset,
     )
@@ -1228,6 +1255,31 @@ def _trade(trade: Any) -> BacktestTrade:
         pnl=decimal_str(trade.pnl),
         net_pnl=decimal_str(trade.pnl - trade.fee),
         reason=trade.reason,
+    )
+
+
+def _trade_fill(trade: Any) -> BacktestTradeFill:
+    """整笔交易视图的列表项：整笔交易的字段原样给出，腿字段留空。"""
+
+    return BacktestTradeFill(**_trade(trade).model_dump())
+
+
+def _fill(fill: Any) -> BacktestTradeFill:
+    """一条成交腿 → 契约模型：腿字段描述这一腿，其余字段原样给出所属完整交易。
+
+    成交金额按「这一腿的成交价 × 数量」算，与回放标记的口径一致；前端不再自己乘一遍。
+    """
+
+    trade = _trade(fill.trade)
+    entry = fill.kind == "entry"
+    price = fill.trade.entry_price if entry else fill.trade.exit_price
+    return BacktestTradeFill(
+        **trade.model_dump(),
+        kind=fill.kind,
+        time=fill.trade.entry_time if entry else fill.trade.exit_time,
+        direction=_entry_side(fill.trade.side) if entry else _exit_side(fill.trade.side),
+        price=decimal_str(price),
+        amount=decimal_str(price * fill.trade.qty),
     )
 
 

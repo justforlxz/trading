@@ -91,6 +91,19 @@ export type BacktestReplayResponse = components["schemas"]["BacktestReplayRespon
 export type BacktestReplayPoint = BacktestReplayResponse["points"][number];
 export type BacktestReplayTrade = BacktestReplayResponse["trades"][number];
 export type BacktestTradeListResponse = components["schemas"]["BacktestTradeListResponse"];
+/** 成交腿视图的一行：`view=fill` 时腿字段一定有值，这里把它们收窄成必填。 */
+export type BacktestTradeFillRow = BacktestTradeListResponse["items"][number] & {
+  kind: "entry" | "exit";
+  time: string;
+  direction: "buy" | "sell";
+  price: string;
+  amount: string;
+};
+/** 买卖记录分页（`view=fill`）：一腿一行，`total` 是成交腿数。 */
+export type BacktestFillListResponse = Omit<BacktestTradeListResponse, "items"> & {
+  view: "fill";
+  items: BacktestTradeFillRow[];
+};
 export type BacktestRequest = components["schemas"]["BacktestRequest"];
 export type BacktestBatchResponse = components["schemas"]["BacktestBatchResponse"];
 export type BacktestTargets = components["schemas"]["BacktestTargets"];
@@ -462,17 +475,44 @@ export function fetchBacktestReplay(runId: string): Promise<BacktestReplayRespon
   return request<BacktestReplayResponse>(`/backtests/${encodeURIComponent(runId)}/replay`);
 }
 
-/** 按方向与盈亏结果筛选的交易明细；分页参数原样交给后端。 */
+/**
+ * 交易明细的单页条数上限，与 `GET /api/backtests/{run_id}/trades` 的 `limit` 上限同值。
+ *
+ * 上限在客户端压一次：后端对越界值返回 422，若把「每页多少条」交给每个调用方自己记，
+ * 一次改动就会让另一个页面整块报错（交易明细页曾按 500 一页取，后端降到 200 后首屏即失败）。
+ */
+export const BACKTEST_TRADES_PAGE_MAX = 200;
+
+/** 交易明细：`view=trade` 一笔交易一行（默认），`view=fill` 一腿一行。 */
 export function fetchBacktestTrades(
   runId: string,
   filters: BacktestTradeFilters = {},
-  limit = 500,
+  limit = BACKTEST_TRADES_PAGE_MAX,
   offset = 0,
+  view: "fill" | "trade" = "trade",
 ): Promise<BacktestTradeListResponse> {
   const query = tradeQuery(filters);
-  query.set("limit", String(limit));
+  const size = Math.min(Math.max(1, Math.trunc(limit)), BACKTEST_TRADES_PAGE_MAX);
+  query.set("limit", String(size));
   query.set("offset", String(offset));
+  query.set("view", view);
   return request<BacktestTradeListResponse>(
+    `/backtests/${encodeURIComponent(runId)}/trades?${query.toString()}`,
+  );
+}
+
+/** 买卖记录的一页成交腿：一腿一行，按成交时刻排序，`total` 用来算页数。 */
+export function fetchBacktestTradeFills(
+  runId: string,
+  limit: number,
+  offset: number,
+): Promise<BacktestFillListResponse> {
+  const query = new URLSearchParams({
+    view: "fill",
+    limit: String(limit),
+    offset: String(offset),
+  });
+  return request<BacktestFillListResponse>(
     `/backtests/${encodeURIComponent(runId)}/trades?${query.toString()}`,
   );
 }

@@ -8,8 +8,10 @@ import {
   fetchBacktest,
   fetchBacktestChart,
   fetchBacktestReplay,
+  fetchBacktestTradeFills,
   type BacktestChartResponse,
   type BacktestDetailResponse,
+  type BacktestFillListResponse,
   type BacktestReplayResponse,
 } from "../../lib/api";
 import {
@@ -31,6 +33,9 @@ import { ReplayTradesTable } from "./replay-trades";
 
 /** 播放间隔（毫秒）：与原型一致，慢到能看清每一根。 */
 const PLAY_INTERVAL_MS = 200;
+
+/** 买卖记录每页条数：一页一次请求，翻页才取下一页。 */
+const TRADES_PAGE_LIMIT = 20;
 
 function messageOf(reason: unknown, fallback: string): string {
   return reason instanceof Error ? reason.message : fallback;
@@ -58,6 +63,18 @@ export default function BacktestReplayPage() {
   const [replay, setReplay] = useState<BacktestReplayResponse | null>(null);
   const [seriesLoading, setSeriesLoading] = useState(false);
   const [seriesError, setSeriesError] = useState<string | null>(null);
+
+  const [trades, setTrades] = useState<BacktestFillListResponse | null>(null);
+  const [tradesLoading, setTradesLoading] = useState(false);
+  const [tradesError, setTradesError] = useState<string | null>(null);
+  // 翻页位置与它所属的运行绑在一起：换标的会自动回到第 1 页，不会先拿旧偏移量多发一次请求。
+  const [page, setPage] = useState<{ runId: string | null; offset: number }>({
+    runId: null,
+    offset: 0,
+  });
+  const pageOffset = page.runId === activeRunId ? page.offset : 0;
+  // 只认当前这一页所属运行的行：换标的的瞬间不会把上一个标的的成交腿留在表里。
+  const pageTrades = trades !== null && trades.run_id === activeRunId ? trades : null;
 
   const [cursor, setCursor] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -125,6 +142,29 @@ export default function BacktestReplayPage() {
     };
   }, [activeRunId]);
 
+  useEffect(() => {
+    if (activeRunId === null) return;
+    let active = true;
+    setTradesLoading(true);
+    setTradesError(null);
+    // 一页一次请求：表格只拿本页的成交腿，不在前端取全量再切片。
+    fetchBacktestTradeFills(activeRunId, TRADES_PAGE_LIMIT, pageOffset)
+      .then((loaded) => {
+        if (active) setTrades(loaded);
+      })
+      .catch((reason: unknown) => {
+        if (!active) return;
+        setTrades(null);
+        setTradesError(messageOf(reason, "买卖记录加载失败"));
+      })
+      .finally(() => {
+        if (active) setTradesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeRunId, pageOffset]);
+
   const activeDetail = details.find((item) => item.run.run_id === activeRunId) ?? null;
   const bars = useMemo(
     () => (replay === null ? [] : mergeReplayBars(chart?.candles ?? [], replay.points)),
@@ -136,11 +176,8 @@ export default function BacktestReplayPage() {
   const range = windowRange(total, zoom, safeCursor);
   const lineMode = isLineMode(range);
   const rows = useMemo(
-    () =>
-      replay === null
-        ? []
-        : fillRows(bars, replay.trades, activeDetail?.trades ?? [], safeCursor),
-    [bars, replay, activeDetail, safeCursor],
+    () => (pageTrades === null ? [] : fillRows(bars, pageTrades.items, safeCursor)),
+    [bars, pageTrades, safeCursor],
   );
 
   const stopPlayback = useCallback(() => {
@@ -350,6 +387,12 @@ export default function BacktestReplayPage() {
                 instId={activeDetail.run.inst_id}
                 cursor={safeCursor}
                 onSelect={jumpTo}
+                total={pageTrades?.total ?? 0}
+                limit={TRADES_PAGE_LIMIT}
+                offset={pageOffset}
+                onPageChange={(offset) => setPage({ runId: activeRunId, offset })}
+                loading={tradesLoading}
+                error={tradesError}
               />
             </Card>
           </div>

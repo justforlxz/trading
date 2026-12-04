@@ -18,9 +18,10 @@ const CELL_STYLE = {
 export type ReplayTradesTableProps = {
   rows: FillRow[];
   instId: string;
-  /** 当前回放光标所在的那一根；用来标记选中的行。 */
-  cursor: number;
-  onSelect: (index: number) => void;
+  /** 定位中的那一行（`row.key`）；只是高亮，不影响翻页。 */
+  selectedKey: string | null;
+  /** 点一行或按 `Enter` / `Space`：把图定位到这一笔（`position` 是它在当前页里的位置）。 */
+  onSelect: (row: FillRow, position: number) => void;
   /** 筛选后的成交腿总数；页数由它与每页条数算出来。 */
   total: number;
   /** 每页条数。 */
@@ -37,14 +38,16 @@ export type ReplayTradesTableProps = {
 /**
  * 买卖表：一腿一行，按成交时刻顺序，分页由后端完成。
  *
- * 光标之后的成交整行暗色（`data-future="1"` + `opacity-50`）；点任意一行把回放跳到那一刻。
+ * 光标之后的成交整行暗色（`data-future="1"` + `opacity-50`）；点任意一行把图定位到那一刻，
+ * 该行用 `bg-accent` 高亮。行可以按 `Tab` 走到、按 `Enter` / `Space` 触发（`role="button"`），
+ * 只用键盘也能定位——只做鼠标点击等于把键盘用户挡在门外。
  * 盈亏与手续费按「一笔完整交易」记，因此只出现在平仓行，开仓行写「—」，表脚注明口径。
  * 表体固定 380px 高、自己滚动：每页 20 行也装得下，整页不会被表格撑长。
  */
 export function ReplayTradesTable({
   rows,
   instId,
-  cursor,
+  selectedKey,
   onSelect,
   total,
   limit,
@@ -100,20 +103,29 @@ export function ReplayTradesTable({
                   </td>
                 </tr>
               ) : (
-                rows.map((row) => {
+                rows.map((row, position) => {
                   const buy = row.side === "buy";
-                  const selected = row.index === cursor;
+                  const selected = row.key === selectedKey;
                   return (
                     <tr
                       key={row.key}
                       data-future={row.future ? "1" : "0"}
                       data-index={row.index}
+                      role="button"
+                      tabIndex={0}
                       aria-selected={selected}
-                      title={row.index < 0 ? "该时刻不在回放时间轴上" : `跳到第 ${row.index + 1} 根`}
-                      onClick={() => row.index >= 0 && onSelect(row.index)}
+                      aria-label={`第 ${offset + position + 1} 笔，${row.sideLabel}，${row.time}`}
+                      title={row.index < 0 ? "该时刻不在回放时间轴上" : `定位到第 ${row.index + 1} 根`}
+                      onClick={() => row.index >= 0 && onSelect(row, position)}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
+                        if (row.index >= 0) onSelect(row, position);
+                      }}
                       style={{ height: ROW_HEIGHT, cursor: "pointer" }}
                       className={cn(
                         "border-b last:border-0 transition-colors hover:bg-accent/60",
+                        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                         row.future ? "opacity-50" : null,
                         selected ? "bg-accent/40" : null,
                       )}
@@ -173,8 +185,8 @@ export function ReplayTradesTable({
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2">
         <p className="text-[11px] text-muted-foreground">
-          暗色行表示回放光标之后、尚未发生的成交；点任意一行可把回放跳到那一刻。盈亏与手续费按
-          一笔完整交易记账，因此只在平仓行显示。
+          暗色行表示回放光标之后、尚未发生的成交；点任意一行（或按 Enter）把图放大并居中到那一笔，
+          Esc 或「回到全览」恢复全量。盈亏与手续费按一笔完整交易记账，因此只在平仓行显示。
         </p>
         <div className="flex items-center gap-2">
           <Button

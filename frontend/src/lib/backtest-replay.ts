@@ -39,6 +39,8 @@ export const MIN_VISIBLE = 8;
 export const ZOOM_STEP = 1.6;
 /** 滚轮每次缩放的倍率。 */
 export const WHEEL_STEP = 1.25;
+/** 定位到某一笔时左右各留几根：±60 根，日线约四个月，保住上下文。 */
+export const FOCUS_SPAN = 60;
 
 export type WindowRange = { start: number; end: number; visible: number };
 
@@ -101,6 +103,30 @@ export function windowRange(total: number, zoom: number, cursor: number): Window
   return { start, end, visible };
 }
 
+/** 定位窗口：以某一根为中心、左右各 `span` 根；边界处按实际剩下的根数收窄。 */
+export function focusRange(total: number, index: number, span = FOCUS_SPAN): WindowRange {
+  if (total <= 0) return { start: 0, end: 0, visible: 0 };
+  const center = Math.min(Math.max(0, index), total - 1);
+  const start = Math.max(0, center - span);
+  const end = Math.min(total - 1, center + span);
+  return { start, end, visible: end - start + 1 };
+}
+
+/**
+ * 当前窗口：定位时用定位窗口（缩放倍率这时不起作用），否则按缩放倍率跟着光标走。
+ *
+ * 定位只换看的范围，不改数据、不重新取数，因此和缩放是同一套几何。
+ */
+export function visibleRange(
+  total: number,
+  zoom: number,
+  cursor: number,
+  focusIndex: number | null,
+): WindowRange {
+  if (focusIndex === null) return windowRange(total, zoom, cursor);
+  return focusRange(total, focusIndex);
+}
+
 /** 绘图区宽度（去掉左侧刻度与右侧留白）。 */
 export function plotWidth(): number {
   return REPLAY_WIDTH - REPLAY_LABEL_WIDTH - REPLAY_PAD_RIGHT;
@@ -142,6 +168,8 @@ export type KlineCandle = {
 };
 
 export type Marker = { index: number; x: number; y: number; direction: "buy" | "sell" };
+/** 定位标记：落在这一根的最高价上方；标签由页面给（`#N`），几何只算位置。 */
+export type FocusMarker = { index: number; x: number; y: number };
 export type PriceTick = { y: number; label: string };
 
 export type KlineGeometry = {
@@ -157,6 +185,8 @@ export type KlineGeometry = {
   /** 折线模式下光标之后的折线（暗色）；蜡烛模式为空串。 */
   futureLine: string;
   markers: Marker[];
+  /** 定位标记；没有定位时为 null。 */
+  focusMarker: FocusMarker | null;
   cursorX: number;
   /** 窗口内是否至少有一根带行情的 K 线。 */
   hasCandles: boolean;
@@ -207,14 +237,15 @@ function priceBounds(bars: ReplayBar[], range: WindowRange): { low: number; high
   return Number.isFinite(low) && Number.isFinite(high) ? { low, high } : null;
 }
 
-/** K 线区几何：蜡烛或折线、价格刻度、已发生的买卖标记与光标竖线。 */
+/** K 线区几何：蜡烛或折线、价格刻度、实时的买卖标记与光标竖线。 */
 export function klineGeometry(
   bars: ReplayBar[],
   trades: readonly { index: number; side: "buy" | "sell" }[],
   cursor: number,
   zoom: number,
+  focusIndex: number | null = null,
 ): KlineGeometry {
-  const range = windowRange(bars.length, zoom, cursor);
+  const range = visibleRange(bars.length, zoom, cursor, focusIndex);
   const lineMode = isLineMode(range);
   const candleWidth = candleWidthOf(range);
   const bounds = priceBounds(bars, range);
@@ -229,6 +260,7 @@ export function klineGeometry(
     pastLine: "",
     futureLine: "",
     markers: [],
+    focusMarker: null,
     cursorX: xOf(Math.min(Math.max(cursor, 0), Math.max(0, bars.length - 1)), range),
     hasCandles: bounds !== null,
   };
@@ -276,10 +308,11 @@ export function klineGeometry(
     });
   }
 
+  // 买卖标记常驻：窗口外的也照样生成坐标（渲染时被绘图区裁掉），
+  // 定位到某一笔时不会把其它标记弄丢，回到全览也不用重新算。
   const markers: Marker[] = [];
   for (const trade of trades) {
     if (trade.index > cursor) continue;
-    if (trade.index < range.start || trade.index > range.end) continue;
     const candle = bars[trade.index]?.candle;
     if (!candle) continue;
     const high = numeric(candle.high);
@@ -293,6 +326,13 @@ export function klineGeometry(
     });
   }
 
+  // 定位标记落在这一根的最高价上方；标签（`#N`）由页面给出。
+  const focusHigh = focusIndex === null ? null : numeric(bars[focusIndex]?.candle?.high);
+  const focusMarker =
+    focusIndex === null || focusHigh === null
+      ? null
+      : { index: focusIndex, x: xOf(focusIndex, range), y: yOf(focusHigh) - 12 };
+
   return {
     ...base,
     priceTicks,
@@ -300,6 +340,7 @@ export function klineGeometry(
     pastLine: lineMode ? polyline(past) : "",
     futureLine: lineMode ? polyline(future) : "",
     markers,
+    focusMarker,
   };
 }
 
@@ -308,8 +349,9 @@ export function equityGeometry(
   bars: ReplayBar[],
   cursor: number,
   zoom: number,
+  focusIndex: number | null = null,
 ): EquityGeometry {
-  const range = windowRange(bars.length, zoom, cursor);
+  const range = visibleRange(bars.length, zoom, cursor, focusIndex);
   const clampedCursor = Math.min(Math.max(cursor, 0), Math.max(0, bars.length - 1));
   const cursorX = xOf(clampedCursor, range);
   const values: { index: number; x: number; value: number }[] = [];
@@ -380,20 +422,38 @@ export type FillRow = {
 };
 
 /**
+ * 成交时刻对应的那一根 K 线的下标。
+ *
+ * 先按真实的 `open_time` 精确匹配：日线的开盘时刻是 16:00 UTC，按 UTC 零点取整一根都
+ * 对不上，点了完全没有反应。精确匹配不到时取不晚于它的最近一根；每一根都比它晚就取
+ * 第一根——点一行总要有反应，不能因为差几个小时就什么都不发生。
+ */
+export function barIndexOf(bars: ReplayBar[], time: string): number {
+  if (bars.length === 0) return -1;
+  const exact = bars.findIndex((bar) => bar.time === time);
+  if (exact >= 0) return exact;
+  let found = 0;
+  for (let index = 0; index < bars.length; index += 1) {
+    if (bars[index].time <= time) found = index;
+    else break;
+  }
+  return found;
+}
+
+/**
  * 买卖表的行：接口给的成交腿 → 表格的一行，按成交时刻顺序。
  *
  * 每行带着它所属整笔交易的盈亏与手续费（后端只在平仓行给数），表格因此不再需要另一份
- * 交易明细。`time` 是这一腿的成交时刻，用它在回放时间轴上找对应的一根：找不到时
- * `index` 为 -1，行照常显示，但点它不会把光标跳到别处。
+ * 交易明细。`time` 是这一腿的成交时刻，用 `barIndexOf` 在回放时间轴上找对应的一根：
+ * 只有时间轴上一根都没有时 `index` 才是 -1，那时行照常显示但点不动。
  */
 export function fillRows(
   bars: ReplayBar[],
   items: readonly BacktestTradeFillRow[],
   cursor: number,
 ): FillRow[] {
-  const indexByTime = new Map(bars.map((bar) => [bar.time, bar.index]));
   return items.map((item) => {
-    const index = indexByTime.get(item.time) ?? -1;
+    const index = barIndexOf(bars, item.time);
     const settled = item.kind === "exit";
     return {
       key: `${item.trade_id}-${item.kind}`,

@@ -44,7 +44,7 @@ function pageOf(count: number): FillRow[] {
 }
 
 type RenderOptions = {
-  cursor?: number;
+  selectedKey?: string | null;
   rows?: FillRow[];
   total?: number;
   offset?: number;
@@ -56,7 +56,7 @@ function render(options: RenderOptions = {}): string {
     createElement(ReplayTradesTable, {
       rows: options.rows ?? [BUY, SELL],
       instId: "XAAPL-USDT",
-      cursor: options.cursor ?? 3,
+      selectedKey: options.selectedKey ?? null,
       onSelect: () => undefined,
       total: options.total ?? 2,
       limit: 20,
@@ -84,6 +84,31 @@ describe("买卖表", () => {
     ]);
   });
 
+  it("行可以用键盘触发：tabindex、role=button、焦点环与全局序号的说明", () => {
+    const html = render({ rows: pageOf(3), total: 190, offset: 20 });
+
+    expect(html.match(/tabindex="0"/g) ?? []).toHaveLength(3);
+    expect(html.match(/role="button"/g) ?? []).toHaveLength(3);
+    expect(html).toContain("focus-visible:ring-2");
+    expect(html).toContain("focus-visible:outline-none");
+    // 第 2 页第 1 行的全局序号是第 21 笔，不是第 1 笔。
+    expect(html).toContain("第 21 笔");
+    expect(html).toContain("第 23 笔");
+  });
+
+  it("只有定位中的那一行高亮，换一行不会累积", () => {
+    const rows = pageOf(3);
+    const first = render({ rows, selectedKey: rows[0]?.key ?? null });
+    const second = render({ rows, selectedKey: rows[1]?.key ?? null });
+
+    expect(first.match(/bg-accent\/40/g) ?? []).toHaveLength(1);
+    expect(second.match(/bg-accent\/40/g) ?? []).toHaveLength(1);
+    expect(first).toMatch(/data-index="0"[^>]*aria-selected="true"/);
+    expect(second).toMatch(/data-index="1"[^>]*aria-selected="true"/);
+    // 换一行时上一行必须退回未选中，高亮不累积。
+    expect(second).toMatch(/data-index="0"[^>]*aria-selected="false"/);
+  });
+
   it("行高 41px、单元格内边距 10px 12px、垂直居中、数字不换行", () => {
     const html = render();
 
@@ -103,7 +128,7 @@ describe("买卖表", () => {
     expect(html).toContain('data-index="3"');
     expect(html).toContain('data-index="9"');
     expect(html).toContain("opacity-50");
-    expect(html).toContain("跳到第 10 根");
+    expect(html).toContain("定位到第 10 根");
   });
 
   it("盈亏与手续费只在平仓行显示，开仓行写破折号", () => {

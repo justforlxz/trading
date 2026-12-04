@@ -10,7 +10,9 @@ import {
   candleWidthOf,
   clampZoom,
   equityGeometry,
+  barIndexOf,
   fillRows,
+  focusRange,
   isLineMode,
   klineGeometry,
   mergeReplayBars,
@@ -18,6 +20,7 @@ import {
   plotWidth,
   replayHref,
   visibleCount,
+  visibleRange,
   windowLabel,
   windowRange,
   zoomAll,
@@ -157,6 +160,57 @@ describe("缩放窗口", () => {
   });
 });
 
+describe("定位到某一笔", () => {
+  it("±60 根居中：370 根里第 201 根定位后可见 121 根", () => {
+    expect(focusRange(370, 200)).toEqual({ start: 140, end: 260, visible: 121 });
+    expect(visibleRange(370, 1, 369, 200)).toEqual({ start: 140, end: 260, visible: 121 });
+  });
+
+  it("边界处收窄，不越界", () => {
+    expect(focusRange(370, 0)).toEqual({ start: 0, end: 60, visible: 61 });
+    expect(focusRange(370, 369)).toEqual({ start: 309, end: 369, visible: 61 });
+    expect(focusRange(370, -5)).toEqual({ start: 0, end: 60, visible: 61 });
+    expect(focusRange(0, 10)).toEqual({ start: 0, end: 0, visible: 0 });
+  });
+
+  it("没有定位时窗口照旧按缩放与光标算", () => {
+    expect(visibleRange(370, 1, 369, null)).toEqual(windowRange(370, 1, 369));
+    expect(visibleRange(370, 2, 369, null).visible).toBe(185);
+  });
+
+  it("定位时窗口以那一根为中心，几何按新窗口出蜡烛", () => {
+    const overview = klineGeometry(bars(370), [], 369, 1);
+    const focused = klineGeometry(bars(370), [], 369, 1, 200);
+
+    expect(overview.range.visible).toBe(370);
+    expect(focused.range).toEqual({ start: 140, end: 260, visible: 121 });
+    expect(focused.candles).toHaveLength(121);
+    expect(focused.focusMarker).not.toBeNull();
+    expect(focused.focusMarker?.index).toBe(200);
+  });
+
+  it("常驻标记不随窗口增减：窗口外也照样算出来，只有光标之后的被挡掉", () => {
+    const trades = [
+      { index: 3, side: "buy" as const },
+      { index: 100, side: "sell" as const },
+      { index: 300, side: "buy" as const },
+    ];
+    const focused = klineGeometry(bars(370), trades, 369, 1, 200);
+
+    // 三笔都在光标之前；窗口只覆盖 140–260，但标记一个都不少。
+    expect(focused.markers.map((marker) => marker.index)).toEqual([3, 100, 300]);
+    expect(klineGeometry(bars(370), trades, 100, 1, 200).markers).toHaveLength(2);
+  });
+
+  it("累计收益区跟着定位窗口换横向比例尺", () => {
+    const equity = equityGeometry(bars(370), 369, 1, 200);
+
+    expect(equity.range).toEqual({ start: 140, end: 260, visible: 121 });
+    // 光标在窗口右侧之外，仍能算出坐标（渲染时落到图外）。
+    expect(equity.cursorX).toBeGreaterThan(0);
+  });
+});
+
 describe("密度切折线", () => {
   it("365 根时蜡烛窄于 3px，必须折线", () => {
     const range = windowRange(365, 1, 364);
@@ -254,11 +308,26 @@ describe("买卖表行", () => {
     expect(rows.map((row) => row.future)).toEqual([false, true]);
   });
 
-  it("时刻不在回放时间轴上的成交仍显示，但不冒充已发生", () => {
-    const rows = fillRows(bars(20), fills("2026-02-01T00:00:00Z"), 4);
+  it("日线开盘时刻对不上时，取不晚于它的最近一根，而不是点了没反应", () => {
+    // 2026-01-09 的日线是 16:00 UTC 开盘；成交记在当天 00:00，精确匹配必然落空。
+    const daily = bars(20).map((bar) => ({
+      ...bar,
+      time: bar.time.replace("T00:00:00Z", "T16:00:00Z"),
+    }));
+    const rows = fillRows(daily, fills("2026-01-09T00:00:00Z"), 4);
 
-    expect(rows.map((row) => row.index)).toEqual([1, -1]);
-    expect(rows.map((row) => row.future)).toEqual([false, false]);
+    // 取 1 月 8 日那一根：最后一根不晚于 00:00 的日线。
+    expect(rows.map((row) => row.index)).toEqual([0, 7]);
+    expect(rows.map((row) => row.future)).toEqual([false, true]);
+  });
+
+  it("成交时刻晚于时间轴取最后一根，早于第一根取第一根；时间轴空才是 -1", () => {
+    expect(fillRows(bars(20), fills("2026-02-01T00:00:00Z"), 30).map((row) => row.index)).toEqual([
+      1, 19,
+    ]);
+    expect(barIndexOf(bars(20), "2025-12-01T00:00:00Z")).toBe(0);
+    expect(barIndexOf(bars(20), "2026-01-05T00:00:00Z")).toBe(4);
+    expect(barIndexOf([], "2026-01-05T00:00:00Z")).toBe(-1);
   });
 });
 

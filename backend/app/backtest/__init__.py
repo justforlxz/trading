@@ -13,6 +13,7 @@
 - `sweep`：参数笛卡尔积、训练/验证/样本外三段切分与扫描行。
 """
 
+from app.backtest.agent_targets import agent_run_inputs
 from app.backtest.batch import rank_rows
 from app.backtest.costs import (
     CostModel,
@@ -144,6 +145,7 @@ __all__ = [
     "SplitWindow",
     "SweepCell",
     "SweepRow",
+    "agent_run_inputs",
     "closed_trades",
     "compute_metrics",
     "data_fingerprint",

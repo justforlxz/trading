@@ -49,12 +49,13 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from app.backtest.costs import CostModel, decimal_text
 from app.backtest.errors import BarSeriesError
 from app.backtest.simulation import (
     ExecutionResult,
+    ExitLevels,
     FundingReport,
     LegCost,
     LegExit,
@@ -144,7 +145,7 @@ class BacktestInput:
     execution_model: str
     costs: CostModel
     settle: SettleFn | None
-    exits: Mapping[str, LegExit] | None = None
+    exits: ExitLevels | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,7 +229,11 @@ def run_backtest(request: BacktestInput) -> BacktestResult:
     if not timeline:
         raise BarSeriesError("行情为空")
     due_at = _targets_by_time(request.targets, timeline)
-    levels = dict(request.exits or {})
+    #: 退出价位的两种形态：静态 `{产品键: 价位}` 整段共用一套；按时点
+    #: `{bar 时刻: {产品键: 价位}}` 每根取该根生效的那一套。按时点索引时 `timed` 非
+    #: 空、`static` 为空，循环里因此只有一条取值分支。
+    timed = _timed_exits(request.exits)
+    static = {} if timed is not None else dict(request.exits or {})
 
     book = _Book(capital=capital)
     last_price: dict[str, Decimal] = {}
@@ -259,6 +264,7 @@ def run_backtest(request: BacktestInput) -> BacktestResult:
             liquidated = _liquidate(request, book, outcome.liquidated, moment)
 
         # ② 撮合本 bar 触发的成交：先看退出价位，再按目标组合调仓。
+        levels = timed.get(moment, {}) if timed is not None else static
         exited = liquidated | _exit_by_level(request, book, here, levels, executed, moment)
         target = due_at.get(timeline[index - 1]) if index > 0 else None
         if target is not None:
@@ -292,6 +298,18 @@ def _begin_run(settle: SettleFn | None) -> None:
     begin = getattr(settle, "begin_run", None)
     if callable(begin):
         begin()
+
+
+def _timed_exits(exits: ExitLevels | None) -> Mapping[datetime, Mapping[str, LegExit]] | None:
+    """按时点索引的退出价位；键是产品键（旧形态）时返回 `None`。
+
+    两种形态只按第一层的键类型区分：产品键是字符串，时点是 `datetime`。空映射按静态
+    形态处理——两种形态在空映射上行为相同（都不设价位）。
+    """
+
+    if not exits or not isinstance(next(iter(exits)), datetime):
+        return None
+    return cast("Mapping[datetime, Mapping[str, LegExit]]", exits)
 
 
 def _reference_prices(here: Mapping[str, Bar], execution_model: str) -> dict[str, Decimal]:

@@ -2820,6 +2820,8 @@ export interface components {
          *     }
          */
         BacktestBatchResponse: {
+            /** Agent Missing Bars */
+            agent_missing_bars?: number | null;
             /**
              * Bar
              * @enum {string}
@@ -3628,6 +3630,8 @@ export interface components {
          *     }
          */
         BacktestRunSummary: {
+            /** Agent Missing Bars */
+            agent_missing_bars?: number | null;
             /**
              * Bar
              * @enum {string}

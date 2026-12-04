@@ -34,9 +34,11 @@ from app.db import session_scope
 __all__ = [
     "CHAT_FAILURE_STATUSES",
     "DECISION_STATUSES",
+    "DecisionRecord",
     "StoredDecision",
     "find_cached_response",
     "find_run_decision",
+    "list_decisions",
     "new_id",
     "save_decision",
 ]
@@ -170,3 +172,84 @@ def save_decision(
     )
     with session_scope() as session:
         session.execute(statement)
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionRecord:
+    """回测要读的一行决策：时点、动作、权重、两个价位与状态。
+
+    `target_price` / `stop_price` 是绝对价格；没给就是 `None`，表示这条腿不设该价位。
+    `response_status` 不是 `ok` 的行按 `hold` 处理，并计入缺失根数。
+    """
+
+    as_of: datetime
+    action: str
+    weight: Decimal
+    target_price: Decimal | None
+    stop_price: Decimal | None
+    response_status: str
+
+
+def list_decisions(
+    *,
+    inst_id: str,
+    bar: str,
+    start: datetime,
+    end: datetime,
+    model: str | None = None,
+    run_key: str | None = None,
+) -> tuple[DecisionRecord, ...]:
+    """一个标的在区间内、按时间顺序可回放的决策；同一时点只留最新的一条。
+
+    `run_key` 按批次筛：行上的批次按标的分开写成 `{批次}:{标的}`，因此批次名与
+    `{批次}:{标的}` 两种写法都认。`model` 一并参与筛选，两次不同模型的生成不会混成
+    同一份决策集。
+
+    同一时点可能有多行：`prompt_hash` 是唯一键的一部分，改了模板会为同一根重新生成。
+    这里按写入时刻取最新的一条，因此「按这个批次回测」读到的是最后一次生成的结果。
+    """
+
+    conditions = [
+        AgentDecisionRow.inst_id == inst_id,
+        AgentDecisionRow.bar == bar,
+        AgentDecisionRow.as_of >= start,
+        AgentDecisionRow.as_of <= end,
+    ]
+    if run_key is not None:
+        conditions.append(AgentDecisionRow.run_key.in_([run_key, f"{run_key}:{inst_id}"]))
+    if model is not None:
+        conditions.append(AgentDecisionRow.model == model)
+    statement = (
+        select(
+            AgentDecisionRow.as_of,
+            AgentDecisionRow.action,
+            AgentDecisionRow.weight,
+            AgentDecisionRow.target_price,
+            AgentDecisionRow.stop_price,
+            AgentDecisionRow.response_status,
+            AgentDecisionRow.created_at,
+        )
+        .where(*conditions)
+        .order_by(
+            AgentDecisionRow.as_of,
+            AgentDecisionRow.created_at.desc(),
+            AgentDecisionRow.id.desc(),
+        )
+    )
+    with session_scope() as session:
+        rows = session.execute(statement).all()
+    latest: dict[datetime, DecisionRecord] = {}
+    for row in rows:
+        # 行按 as_of 升序、同一时点按写入时刻降序：第一条就是该时点最新的一条。
+        latest.setdefault(
+            row.as_of,
+            DecisionRecord(
+                as_of=row.as_of,
+                action=row.action,
+                weight=row.weight,
+                target_price=row.target_price,
+                stop_price=row.stop_price,
+                response_status=row.response_status,
+            ),
+        )
+    return tuple(latest.values())

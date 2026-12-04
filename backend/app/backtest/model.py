@@ -62,6 +62,8 @@ class BacktestRunRow(Base):
     metrics_json: Mapped[str] = mapped_column(Text, nullable=False)
     portfolio_json: Mapped[str] = mapped_column(Text, nullable=False)
     funding_total: Mapped[Decimal] = mapped_column(DecimalText, nullable=False)
+    #: agent 回测里没有可用决策的根数；条件规则回测不适用，为 `NULL`。
+    agent_missing_bars: Mapped[int | None] = mapped_column(Integer, nullable=True)
     result_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     created_at: Mapped[int] = mapped_column(Integer, nullable=False)
 

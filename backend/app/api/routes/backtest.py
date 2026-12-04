@@ -85,6 +85,7 @@ from app.backtest import (
     BacktestRunRecord,
     BacktestSpec,
     CostModel,
+    agent_run_inputs,
     data_fingerprint,
     delete_run,
     find_run_by_result_hash,
@@ -109,7 +110,9 @@ from app.market import (
     plan_backfill,
 )
 from app.strategy import (
+    AGENT_CATEGORY,
     InstanceRecord,
+    StrategyRecord,
     StrategyVersionRecord,
     TargetLeg,
     TargetPortfolio,
@@ -198,7 +201,14 @@ def _create_backtest(payload: BacktestRequest) -> BacktestBatchResponse:
         raise ValidationError(
             f"回测周期必须与策略版本一致: 版本是 {version.timeframe}, 请求是 {payload.bar}"
         )
-    instance = _version_instance(version)
+    strategy = get_user_strategy(version.strategy_id)
+    if strategy is None:
+        raise ValidationError(f"未找到策略版本 {version.version_id} 所属的策略")
+    #: agent 类别没有组合模板：参数取版本自己记下的一整份，其余类别按模板补全默认值。
+    agent = strategy.category == AGENT_CATEGORY
+    run_params = (
+        dict(version.parameters) if agent else dict(_version_instance(version, strategy).params)
+    )
 
     inst_ids = resolve_scope(
         TargetScope(
@@ -233,26 +243,47 @@ def _create_backtest(payload: BacktestRequest) -> BacktestBatchResponse:
         bars = _load_run_candles(instrument, payload, start, end)
         by_key = {instrument.product_key: bars}
         timeline = {bar.open_time for bar in bars}
-        run_request = BacktestInput(
-            bars=by_key,
-            instruments={instrument.product_key: _instrument_ref(instrument)},
-            targets=_targets(
+        # agent 回测的信号来自落库的决策，条件规则回测来自版本的 `rule_json`：两条路径
+        # 之后共用同一个引擎、同一套落库与回放，差别只在这份目标组合与逐 bar 价位。
+        if agent:
+            inputs = agent_run_inputs(
+                inst_id=instrument.symbol,
+                product_key=instrument.product_key,
+                bar=payload.bar,
+                parameters=version.parameters,
+                timeline=[candle.open_time for candle in bars],
+                weight_cap=weight_cap,
+            )
+            targets = inputs.targets
+            exiting = inputs.exits
+            missing_bars = inputs.missing_bars
+            decision_fingerprint = inputs.fingerprint
+        else:
+            targets = _targets(
                 condition_targets(version.rule_json, bars, product_key=instrument.product_key),
                 instrument,
                 timeline,
                 weight_cap,
                 direction=version.direction,
-            ),
+            )
+            exiting = None
+            missing_bars = None
+            decision_fingerprint = None
+        run_request = BacktestInput(
+            bars=by_key,
+            instruments={instrument.product_key: _instrument_ref(instrument)},
+            targets=targets,
             initial_capital=initial_capital,
             execution_model=payload.execution_model,
             costs=costs,
             settle=None,
+            exits=exiting,
         )
         run_spec = BacktestSpec(
             strategy_version_id=version.version_id,
             strategy_id=version.strategy_id,
             strategy_version=str(version.version),
-            params=dict(instance.params),
+            params=dict(run_params),
             bar=payload.bar,
             start_date=payload.start_date,
             end_date=payload.end_date,
@@ -264,6 +295,8 @@ def _create_backtest(payload: BacktestRequest) -> BacktestBatchResponse:
             execution_model=payload.execution_model,
             initial_capital=initial_capital,
             costs=costs,
+            agent_decisions_fingerprint=decision_fingerprint,
+            agent_missing_bars=missing_bars,
         )
         existing = find_run_by_result_hash(result_hash_of(run_spec))
         if existing is not None:
@@ -671,7 +704,7 @@ def _require_run(run_id: str) -> BacktestRunRecord:
     return record
 
 
-def _version_instance(version: StrategyVersionRecord) -> InstanceRecord:
+def _version_instance(version: StrategyVersionRecord, strategy: StrategyRecord) -> InstanceRecord:
     """把不可变策略版本投影成实例记录，只用来校验并记录本次运行的参数。
 
     目标组合不再由模板生成（信号来源是版本的 `rule_json`，见 `condition_targets`），
@@ -679,11 +712,9 @@ def _version_instance(version: StrategyVersionRecord) -> InstanceRecord:
     按模板参数表补全后写进运行身份——列表与详情页读的就是这份参数。投影只发生在内存
     里，不写 `strategy_instances`：回测的历史事实由 `backtest_runs` 与
     `strategy_linked_backtests` 保存，不依赖实例表。
+    策略行由调用方传入：`agent` 类别没有模板，调用方要先按类别分流，这里只处理有模板的类别。
     """
 
-    strategy = get_user_strategy(version.strategy_id)
-    if strategy is None:
-        raise ValidationError(f"未找到策略版本 {version.version_id} 所属的策略")
     try:
         template = get_template(strategy.category)
     except ValidationError as exc:
@@ -1146,6 +1177,7 @@ def _summary(record: BacktestRunRecord | BacktestRunHeader) -> BacktestRunSummar
         finished_at=None,
         metrics=_metrics(record),
         error_message=None,
+        agent_missing_bars=record.agent_missing_bars,
     )
 
 

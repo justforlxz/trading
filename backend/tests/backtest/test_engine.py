@@ -571,3 +571,65 @@ def test_settle_hook_is_only_called_while_positions_are_open() -> None:
     run_backtest(request(settle=settle))
 
     assert calls == [moment(2)]
+
+
+# ------------------------------------------------------------------ 逐步止盈止损
+
+
+def test_timed_exits_are_read_per_bar() -> None:
+    """按 bar 时刻索引的 `exits`：只在列出的那一根生效，取那一根的高低价判定。"""
+
+    bars = [candle("BTC-USDT", index, open_="100") for index in range(3)]
+    bars[2] = candle("BTC-USDT", 2, open_="100", high="110", low="100")
+    level = LegExit("BTC", stop_loss=Decimal("95"), take_profit=Decimal("105"))
+    result = run_backtest(
+        request(
+            instruments={"BTC": instrument("BTC-USDT", inst_type="SPOT", ct_val=None)},
+            bars={"BTC": bars},
+            exits={moment(2): {"BTC": level}},
+        )
+    )
+
+    assert len(result.fills) == 2
+    assert result.fills[-1].reason == "take_profit"
+    assert result.fills[-1].price == Decimal("105")
+    assert result.fills[-1].bar_open_time == moment(2)
+
+
+def test_bars_without_a_timed_level_do_not_exit() -> None:
+    """没有列出价位的那一根不判退出：止损止盈不会跨过没给价位的 bar 继续生效。"""
+
+    bars = [candle("BTC-USDT", index, open_="100") for index in range(4)]
+    bars[3] = candle("BTC-USDT", 3, open_="100", close="105", high="110", low="100")
+    level = LegExit("BTC", stop_loss=Decimal("95"), take_profit=Decimal("105"))
+    result = run_backtest(
+        request(
+            instruments={"BTC": instrument("BTC-USDT", inst_type="SPOT", ct_val=None)},
+            bars={"BTC": bars},
+            exits={moment(2): {"BTC": level}},
+        )
+    )
+
+    assert len(result.fills) == 1  # 只有建仓，bar 3 上 110 的高点没有触发止盈
+    assert result.equity_curve[3].equity == Decimal("10250")  # 10000 + 50 × (105 − 100)
+
+
+def test_a_timed_mapping_that_names_every_bar_matches_the_static_form() -> None:
+    """每一根都挂同一套价位时，结果与旧形态（整段一套）逐字段相同。"""
+
+    bars = [candle("BTC-USDT", index, open_="100") for index in range(4)]
+    bars[2] = candle("BTC-USDT", 2, open_="100", high="110", low="90")
+    level = LegExit("BTC", stop_loss=Decimal("95"), take_profit=Decimal("105"))
+    common = {
+        "instruments": {"BTC": instrument("BTC-USDT", inst_type="SPOT", ct_val=None)},
+        "bars": {"BTC": bars},
+        "targets": [target(0, ("BTC", "long", "0.5")), target(1, ("BTC", "long", "0.5"))],
+    }
+    static = run_backtest(request(**common, exits={"BTC": level}))
+    timed = run_backtest(
+        request(**common, exits={moment(index): {"BTC": level} for index in range(len(bars))})
+    )
+
+    assert static.fills == timed.fills
+    assert static.equity_curve == timed.equity_curve
+    assert static.result_hash == timed.result_hash

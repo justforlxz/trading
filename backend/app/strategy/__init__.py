@@ -89,6 +89,7 @@ from app.strategy.registry import (
     register_template,
 )
 from app.strategy.rule_targets import condition_targets
+from app.strategy.rules import AGENT_CATEGORY
 from app.strategy.service import (
     InstanceRecord,
     create_instance,
@@ -112,6 +113,7 @@ from app.strategy.templates import Directional, RelativeValue
 from app.strategy.view import MarketView
 
 __all__ = [
+    "AGENT_CATEGORY",
     "DRAFT",
     "LIFECYCLE_STAGES",
     "REJECTED",

@@ -1,0 +1,12 @@
+{
+  "templates": [
+    {
+      "bars_count": 60,
+      "id": "t1",
+      "name": "默认",
+      "system": "你是量化交易助手。只输出 JSON，不要解释。",
+      "user": "标的 {{inst_id}}，周期 {{bar}}，当前时间 {{as_of}}。\n行情（最近 {{bars_count}} 根，由早到晚）：\n{{bars_table}}\nATR20={{atr20}}；建议止损 {{default_stop_mult}}×ATR20、止盈 {{default_tp_mult}}×ATR20。\n{{contract}}",
+      "version": 3
+    }
+  ]
+}

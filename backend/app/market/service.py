@@ -26,6 +26,7 @@ from app.instrument import (
     Instrument,
     TradableRef,
     list_tradable_refs,
+    okx_source,
     resolve_instrument,
 )
 from app.market.breadth import Breadth, Resonance, advance_decline, resonance_strength
@@ -233,6 +234,29 @@ def _asset_type(symbol: str) -> str:
             select(Instrument.asset_type).where(Instrument.symbol == symbol)
         ).first()
     return UNKNOWN_ASSET if asset_type is None else asset_type
+
+
+def resolve_candle_source(instrument: Instrument, bar: str) -> str:
+    """该标的在该周期该读哪个行情来源。
+
+    同一标的可能同时存着多种来源（OKX 的现货与永续两种形态、之后的代理行情），它们的
+    时间轴不能合并成一条，读之前必须定一个。规则只有这一份：
+
+    1. 本类别在 OKX 一侧的来源（`okx_source`：现货 `okx_spot`、永续 `okx_swap`）；
+    2. 并存时退到存量 `okx`（早期未区分形态的取值）；
+    3. 一条都没落过时返回本类别来源——读出来是空的，由调用方按「没有行情」处理，
+       而不是偷偷换一个别的来源。
+
+    详情页聚合与提示词预览都调用本函数：新增来源或调整优先级时只改这一处，两边不会分叉。
+    """
+
+    preferred = okx_source(instrument.inst_type)
+    available = candle_sources([instrument.symbol], bar).get(instrument.symbol, set())
+    if preferred in available:
+        return preferred
+    if "okx" in available:
+        return "okx"
+    return preferred
 
 
 def correlation(

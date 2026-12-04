@@ -23,16 +23,16 @@ from math import isfinite
 from app.backtest import BacktestRunHeader, list_instrument_runs
 from app.core import Bar, ValidationError
 from app.indicators import Series, compute
-from app.instrument import Instrument, list_instruments, okx_source
+from app.instrument import Instrument, list_instruments
 from app.market import (
     CRYPTO,
     CandleGap,
     IntegrityReport,
     aligned_pairs,
-    candle_sources,
     integrity,
     load_candles,
     pearson,
+    resolve_candle_source,
 )
 from app.shared import bar_seconds
 from app.strategy import get_user_strategy
@@ -220,7 +220,7 @@ def instrument_analysis(inst_id: str, bar: str) -> Analysis | None:
     if instrument is None:
         return None
 
-    source = _source_for(instrument, bar)
+    source = resolve_candle_source(instrument, bar)
     bars = _bars_for(instrument, bar, source)
     report = integrity(symbol, bar, source=source)
     candles = _candles(bars, source, report)
@@ -250,16 +250,6 @@ def instrument_analysis(inst_id: str, bar: str) -> Analysis | None:
         linked_strategies=_linked_strategies(instrument),
         coverage=_coverage(instrument),
     )
-
-
-def _source_for(instrument: Instrument, bar: str) -> str:
-    preferred = okx_source(instrument.inst_type)
-    available = candle_sources([instrument.symbol], bar).get(instrument.symbol, set())
-    if preferred in available:
-        return preferred
-    if "okx" in available:
-        return "okx"
-    return preferred
 
 
 def _bars_for(instrument: Instrument, bar: str, source: str) -> tuple[Bar, ...]:
@@ -299,7 +289,7 @@ def _overlay(name: str, bars: tuple[Bar, ...], period: int, times: set[datetime]
 
 
 def _quote(instrument: Instrument, bar: str, bars: tuple[Bar, ...], source: str) -> Quote:
-    daily_source = _source_for(instrument, "1d")
+    daily_source = resolve_candle_source(instrument, "1d")
     daily = _bars_for(instrument, "1d", daily_source)
     selected = daily if daily else bars
     selected_source = daily_source if daily else source
@@ -432,7 +422,7 @@ def _relative_strength(
     )
     if benchmark is None:
         return empty
-    benchmark_bars = _bars_for(benchmark, bar, _source_for(benchmark, bar))
+    benchmark_bars = _bars_for(benchmark, bar, resolve_candle_source(benchmark, bar))
     left = {candle.open_time: candle.close for candle in bars}
     right = {candle.open_time: candle.close for candle in benchmark_bars}
     common = sorted(left.keys() & right.keys())[-(RELATIVE_STRENGTH_WINDOW + 1) :]
@@ -491,11 +481,11 @@ def _correlations(
             if len(candidates) >= 3:
                 break
 
-    own_bars = _bars_for(instrument, bar, _source_for(instrument, bar))
+    own_bars = _bars_for(instrument, bar, resolve_candle_source(instrument, bar))
     own_returns = _return_series(own_bars)
     results: list[Correlation] = []
     for candidate, role in candidates:
-        candidate_bars = _bars_for(candidate, bar, _source_for(candidate, bar))
+        candidate_bars = _bars_for(candidate, bar, resolve_candle_source(candidate, bar))
         candidate_returns = _return_series(candidate_bars)
         aligned = aligned_pairs(own_returns, candidate_returns)[-CORRELATION_WINDOW:]
         coefficient = (
@@ -561,7 +551,7 @@ def _linked(header: BacktestRunHeader, strategy_name: str) -> LinkedStrategy:
 def _coverage(instrument: Instrument) -> tuple[Coverage, ...]:
     rows: list[Coverage] = []
     for bar in ANALYSIS_BARS:
-        source = _source_for(instrument, bar)
+        source = resolve_candle_source(instrument, bar)
         report = integrity(instrument.symbol, bar, source=source)
         if report.present == 0:
             available = False

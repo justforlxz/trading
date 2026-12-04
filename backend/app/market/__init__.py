@@ -66,6 +66,7 @@ from app.market.service import (
     integrity,
     load_snapshot,
     market_overview,
+    resolve_candle_source,
     save_snapshot,
 )
 from app.market.session import (
@@ -91,7 +92,6 @@ from app.market.session import (
 )
 from app.market.sync import (
     RETENTION_DAYS,
-    candle_sources,
     data_range,
     latest_candle,
     latest_candles_by_source,
@@ -148,7 +148,6 @@ __all__ = [
     "asset_session",
     "backfill_funding",
     "build_matrix",
-    "candle_sources",
     "correlate",
     "correlation",
     "correlation_matrix",
@@ -186,6 +185,7 @@ __all__ = [
     "primary_source",
     "relative_strength_ratio",
     "require_within_retention",
+    "resolve_candle_source",
     "resonance_strength",
     "rolling_correlation",
     "rolling_sign_agreement",

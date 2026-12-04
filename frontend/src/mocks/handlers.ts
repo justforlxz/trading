@@ -9,6 +9,9 @@ import getActivity from "./fixtures/alerts/get-activity.json";
 import getAgentConfig from "./fixtures/agent/get-agent-config.json";
 import putAgentConfig from "./fixtures/agent/put-agent-config.json";
 import postAgentConfigTest from "./fixtures/agent/post-agent-config-test.json";
+import getAgentTemplates from "./fixtures/agent/get-agent-templates.json";
+import putAgentTemplates from "./fixtures/agent/put-agent-templates.json";
+import postAgentTemplatesPreview from "./fixtures/agent/post-agent-templates-preview.json";
 import postAiSummary from "./fixtures/ai/post-ai-summary.json";
 import getAlerts from "./fixtures/alerts/get-alerts.json";
 import patchAlertsAlertId from "./fixtures/alerts/patch-alerts-alert_id.json";
@@ -99,6 +102,9 @@ export const handlers = [
   http.get("*/api/agent-config", () => HttpResponse.json(getAgentConfig)),
   http.put("*/api/agent-config", () => HttpResponse.json(putAgentConfig)),
   http.post("*/api/agent-config/test", () => HttpResponse.json(postAgentConfigTest)),
+  http.get("*/api/agent-templates", () => HttpResponse.json(getAgentTemplates)),
+  http.put("*/api/agent-templates", () => HttpResponse.json(putAgentTemplates)),
+  http.post("*/api/agent-templates/preview", () => HttpResponse.json(postAgentTemplatesPreview)),
   http.post("*/api/ai/summary", () => HttpResponse.json(postAiSummary)),
   http.get("*/api/alerts", () => HttpResponse.json(getAlerts)),
   http.patch("*/api/alerts/:alert_id", () => HttpResponse.json(patchAlertsAlertId)),

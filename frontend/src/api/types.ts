@@ -124,6 +124,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Templates
+         * @description 设置页的模板列表；与保存共用同一份读取口径，一条都没配时返回默认模板。
+         */
+        get: operations["get_agent_templates_api_agent_templates_get"];
+        /**
+         * Put Agent Template
+         * @description 保存一份模板；内容变化时版本号 +1，未定义的变量在保存时就 400。
+         */
+        put: operations["put_agent_template_api_agent_templates_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-templates/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Agent Template Preview
+         * @description 渲染一次提示词并自证「没调模型、没写库」。
+         */
+        post: operations["post_agent_template_preview_api_agent_templates_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/summary": {
         parameters: {
             query?: never;
@@ -1963,6 +2007,254 @@ export interface components {
             retry_backoff_seconds?: number | null;
             /** Timeout Seconds */
             timeout_seconds?: number | null;
+        };
+        /**
+         * AgentPositionPreview
+         * @description 预览用的持仓语境；不传就是空仓（`flat`、数量 0）。
+         */
+        AgentPositionPreview: {
+            /** Avg Cost */
+            avg_cost?: number | string | null;
+            /** Equity */
+            equity?: number | string | null;
+            /**
+             * Qty
+             * @default 0
+             */
+            qty: number | string;
+            /**
+             * Side
+             * @default flat
+             * @enum {string}
+             */
+            side: "flat" | "long" | "short";
+            /** Unrealized Pnl */
+            unrealized_pnl?: number | string | null;
+        };
+        /**
+         * AgentTemplateItem
+         * @description 一份提示词模板：两段正文、行情根数与版本号。
+         *
+         *     `version` 只在正文真正变化时递增；决策记录用它回答「当时用的是哪一版提示词」。
+         * @example {
+         *       "bars_count": 60,
+         *       "id": "t1",
+         *       "name": "默认",
+         *       "system": "你是量化交易助手。只输出 JSON，不要解释。",
+         *       "user": "标的 {{inst_id}}，周期 {{bar}}，当前时间 {{as_of}}。\n行情（最近 {{bars_count}} 根，由早到晚）：\n{{bars_table}}\nATR20={{atr20}}；建议止损 {{default_stop_mult}}×ATR20、止盈 {{default_tp_mult}}×ATR20。\n{{contract}}",
+         *       "version": 3
+         *     }
+         */
+        AgentTemplateItem: {
+            /** Bars Count */
+            bars_count: number;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** System */
+            system: string;
+            /** User */
+            user: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * AgentTemplateListResponse
+         * @description 设置页模板列表；一条都没配时返回内置默认模板，列表不为空。
+         * @example {
+         *       "templates": [
+         *         {
+         *           "bars_count": 60,
+         *           "id": "t1",
+         *           "name": "默认",
+         *           "system": "你是量化交易助手。只输出 JSON，不要解释。",
+         *           "user": "标的 {{inst_id}}，周期 {{bar}}，当前时间 {{as_of}}。\n行情（最近 {{bars_count}} 根，由早到晚）：\n{{bars_table}}\nATR20={{atr20}}；建议止损 {{default_stop_mult}}×ATR20、止盈 {{default_tp_mult}}×ATR20。\n{{contract}}",
+         *           "version": 3
+         *         }
+         *       ]
+         *     }
+         */
+        AgentTemplateListResponse: {
+            /** Templates */
+            templates: components["schemas"]["AgentTemplateItem"][];
+        };
+        /**
+         * AgentTemplatePreviewRequest
+         * @description 渲染一次模板：给定模板、标的、周期与时间点，不调用模型、不落库。
+         * @example {
+         *       "as_of": "2026-11-30T16:00:00Z",
+         *       "bar": "1d",
+         *       "inst_id": "BTC-USDT",
+         *       "position": {
+         *         "qty": "0",
+         *         "side": "flat"
+         *       },
+         *       "template_id": "t1"
+         *     }
+         */
+        AgentTemplatePreviewRequest: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Bar
+             * @default 1d
+             * @enum {string}
+             */
+            bar: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+            /** Inst Id */
+            inst_id: string;
+            position?: components["schemas"]["AgentPositionPreview"] | null;
+            /** Template Id */
+            template_id: string;
+        };
+        /**
+         * AgentTemplatePreviewResponse
+         * @description 一次预览的结果：最终文本、每个变量的解析值、hash 与两段耗时。
+         *
+         *     `model_calls` 与 `db_writes` 恒为 0，是「不调模型、不落库」的自证：预览只读已落库
+         *     的 K 线与设置文档，渲染本身是纯函数。
+         * @example {
+         *       "as_of": "2026-11-30T16:00:00Z",
+         *       "bar": "1d",
+         *       "db_writes": 0,
+         *       "fetch_ms": 9,
+         *       "inst_id": "BTC-USDT",
+         *       "model_calls": 0,
+         *       "prompt_hash": "348b85aa1b0db6890f7c2f0e5f0d1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f",
+         *       "render_ms": 3,
+         *       "system": "你是量化交易助手。只输出 JSON，不要解释。",
+         *       "template_id": "t1",
+         *       "template_version": 3,
+         *       "user": "标的 BTC-USDT（BTC-USDT，SPOT），周期 1d，当前时间 2026-11-30T16:00:00Z（UTC）。\n当前持仓：flat 0，成本 --，浮盈亏 --，权益 10000。\n行情（最近 20 根，由早到晚，每行：时间 开 高 低 收 量）：\n2026-11-30 16:00 67900 68420.5 67780 68153.2 1234.5678\nATR20=1204.35（占价 1.77%），MA20=67310.4，MA60=65120.8，RSI14=58.42。\n风控约定：单笔权重上限 0.35；建议止损 1.0×ATR20、止盈 2.0×ATR20（1:2 盈亏比）。\n输出契约：只输出一个 JSON 对象，不要 Markdown 代码块，不要额外文字。",
+         *       "variables": {
+         *         "as_of": "2026-11-30T16:00:00Z",
+         *         "atr20": "1204.35",
+         *         "atr_pct": "1.77",
+         *         "avg_cost": "--",
+         *         "bar": "1d",
+         *         "bars_count": "20",
+         *         "bars_table": "2026-11-30 16:00 67900 68420.5 67780 68153.2 1234.5678",
+         *         "boll_lower": "65120",
+         *         "boll_upper": "69500",
+         *         "change_pct": "1.25",
+         *         "contract": "输出契约：只输出一个 JSON 对象，不要 Markdown 代码块，不要额外文字。",
+         *         "default_stop_mult": "1.0",
+         *         "default_tp_mult": "2.0",
+         *         "display_symbol": "BTC-USDT",
+         *         "equity": "10000",
+         *         "inst_id": "BTC-USDT",
+         *         "inst_type": "SPOT",
+         *         "last_close": "68153.2",
+         *         "last_high": "68420.5",
+         *         "last_low": "67780",
+         *         "last_open": "67900",
+         *         "last_volume": "1234.5678",
+         *         "ma20": "67310.4",
+         *         "ma60": "65120.8",
+         *         "macd": "312.5",
+         *         "max_weight": "0.35",
+         *         "position_qty": "0",
+         *         "position_side": "flat",
+         *         "quote_ccy": "USDT",
+         *         "rsi14": "58.42",
+         *         "unrealized_pnl": "--"
+         *       },
+         *       "variables_used": [
+         *         "as_of",
+         *         "atr_pct",
+         *         "atr20",
+         *         "avg_cost",
+         *         "bar",
+         *         "bars_count",
+         *         "bars_table",
+         *         "change_pct",
+         *         "contract",
+         *         "default_stop_mult",
+         *         "default_tp_mult",
+         *         "display_symbol",
+         *         "equity",
+         *         "inst_id",
+         *         "inst_type",
+         *         "last_close",
+         *         "last_high",
+         *         "last_low",
+         *         "last_open",
+         *         "last_volume",
+         *         "ma20",
+         *         "ma60",
+         *         "macd",
+         *         "max_weight",
+         *         "position_qty",
+         *         "position_side",
+         *         "quote_ccy",
+         *         "rsi14",
+         *         "unrealized_pnl"
+         *       ]
+         *     }
+         */
+        AgentTemplatePreviewResponse: {
+            /** As Of */
+            as_of: string;
+            /** Bar */
+            bar: string;
+            /** Db Writes */
+            db_writes: number;
+            /** Fetch Ms */
+            fetch_ms: number;
+            /** Inst Id */
+            inst_id: string;
+            /** Model Calls */
+            model_calls: number;
+            /** Prompt Hash */
+            prompt_hash: string;
+            /** Render Ms */
+            render_ms: number;
+            /** System */
+            system: string;
+            /** Template Id */
+            template_id: string;
+            /** Template Version */
+            template_version: number;
+            /** User */
+            user: string;
+            /** Variables */
+            variables: {
+                [key: string]: string;
+            };
+            /** Variables Used */
+            variables_used: string[];
+        };
+        /**
+         * AgentTemplateUpdate
+         * @description 保存一份模板；不提交的字段不由本接口改写。
+         *
+         *     `bars_count` 的区间与领域层共用一份常量（10~500，默认 60）：接口放行一个越界值，
+         *     读侧又会把它默默收紧回来，两处各写一遍迟早会不一致。
+         */
+        AgentTemplateUpdate: {
+            /**
+             * Bars Count
+             * @default 60
+             */
+            bars_count: number;
+            /** Id */
+            id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * System
+             * @default
+             */
+            system: string;
+            /** User */
+            user: string;
         };
         /**
          * AiSummaryPoint
@@ -9481,6 +9773,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentConfigTestResponse"];
+                };
+            };
+        };
+    };
+    get_agent_templates_api_agent_templates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTemplateListResponse"];
+                };
+            };
+        };
+    };
+    put_agent_template_api_agent_templates_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentTemplateUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTemplateItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_agent_template_preview_api_agent_templates_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentTemplatePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTemplatePreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

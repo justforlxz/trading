@@ -53,6 +53,7 @@ __all__ = [
     "apply_saved_settings",
     "load_settings",
     "normalize_homepage_pinned",
+    "read_settings",
     "save_settings",
 ]
 
@@ -182,6 +183,10 @@ DEFAULT_AGENT: dict[str, Any] = {
     "timeout_seconds": 60.0,
     "max_retries": 2,
     "retry_backoff_seconds": 0.5,
+    # 提示词模板表（MKACG-1041）：用户在设置页维护的 system / user 模板与行情根数。
+    # 本域只负责原样存取，占位变量白名单与渲染都是 `app.agent` 的纯函数；空表表示
+    # 「用内置默认模板」，由 `app.agent` 在读取时补上，不在这里复制一份模板正文。
+    "templates": [],
 }
 
 # Agent 分组的数值区间：写入校验（接口契约）与读取收紧共用这一份，避免两处各写一遍。
@@ -606,6 +611,18 @@ def _bounded_float(value: Any, default: float, bounds: tuple[float, float]) -> f
     return min(max(float(value), bounds[0]), bounds[1])
 
 
+def _template_list(value: Any) -> list[dict[str, Any]]:
+    """提示词模板表原样保留，只保证形状是「字典的列表」。
+
+    与 `notify_rules` 同一口径：变量白名单、根数区间与版本号由 `app.agent` 校验，
+    本域不重复实现一份，否则「这里放了行、那里挡住」的分歧迟早出现。
+    """
+
+    if not isinstance(value, list):
+        return []
+    return [dict(item) for item in value if isinstance(item, Mapping)]
+
+
 def _agent_view(value: Mapping[str, Any]) -> dict[str, Any]:
     """收紧 Agent 分组：文本去空白、地址去尾部斜杠、数值越界退回默认值。
 
@@ -637,6 +654,7 @@ def _agent_view(value: Mapping[str, Any]) -> dict[str, Any]:
             DEFAULT_AGENT["retry_backoff_seconds"],
             AGENT_RETRY_BACKOFF_SECONDS_RANGE,
         ),
+        "templates": _template_list(value.get("templates")),
     }
 
 
@@ -695,6 +713,20 @@ def load_settings(*, clock: Clock | None = None) -> SettingsRecord:
         row = _row_for_update(session, moment)
         session.flush()
         return _record(row)
+
+
+def read_settings(*, clock: Clock | None = None) -> SettingsRecord:
+    """只读地取设置：表里还没有记录时返回默认文档，**不插入**。
+
+    与 `load_settings` 的区别只在这一处。预览这类「不许落库」的读路径要能读到默认
+    模板，又不能为了让 `updated_at` 稳定而先写一行——那会让「本次没有写数据库」的
+    自证变成假话。
+    """
+
+    moment = (clock or SystemClock()).now()
+    with session_scope() as session:
+        row = session.get(SettingsRow, SETTINGS_ID)
+        return _record(row) if row is not None else _record(_default_row(moment))
 
 
 def save_settings(

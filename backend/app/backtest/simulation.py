@@ -27,6 +27,7 @@ from app.strategy import TargetPortfolio, target_quantity
 
 __all__ = [
     "ExecutionResult",
+    "ExitLevels",
     "FundingReport",
     "LegCost",
     "LegExit",
@@ -116,6 +117,11 @@ class LegExit:
         ):
             if value is not None:
                 require_positive(value, name)
+
+
+#: 退出价位的两种形态：静态 `{产品键: 价位}` 整段回测共用一套；按时点
+#: `{bar 时刻: {产品键: 价位}}` 每根取该根生效的那一套。引擎按第一层的键类型区分。
+ExitLevels = Mapping[str, LegExit] | Mapping[datetime, Mapping[str, LegExit]]
 
 
 @dataclass(frozen=True, slots=True)

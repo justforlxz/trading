@@ -2350,6 +2350,17 @@
           }
         ],
         "properties": {
+          "agent_missing_bars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Missing Bars"
+          },
           "bar": {
             "enum": [
               "1m",
@@ -3908,6 +3919,17 @@
           }
         ],
         "properties": {
+          "agent_missing_bars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Missing Bars"
+          },
           "bar": {
             "enum": [
               "1m",

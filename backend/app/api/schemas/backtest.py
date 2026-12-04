@@ -201,6 +201,8 @@ class BacktestRunSummary(BaseModel):
     finished_at: UtcDatetime | None = None
     metrics: BacktestMetrics | None = None
     error_message: str | None = None
+    #: agent 回测里没有可用决策的根数；条件规则回测为 null（这一版不适用）。
+    agent_missing_bars: int | None = None
 
     model_config = ConfigDict(json_schema_extra={"examples": [_EXAMPLE_RUN]})
 

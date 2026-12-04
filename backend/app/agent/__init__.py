@@ -16,7 +16,12 @@
 """
 
 from app.agent.client import AgentChatError, OpenAiCompatibleProvider
-from app.agent.decisions import DECISION_STATUSES
+from app.agent.decisions import (
+    DECISION_STATUSES,
+    DecisionRecord,
+    list_decisions,
+    save_decision,
+)
 from app.agent.generate import (
     BarOutcome,
     Chat,
@@ -77,6 +82,7 @@ __all__ = [
     "AgentTestResult",
     "BarOutcome",
     "Chat",
+    "DecisionRecord",
     "GenerationPlan",
     "GenerationPlanItem",
     "InstrumentMeta",
@@ -90,6 +96,7 @@ __all__ = [
     "build_variables",
     "chat_completion",
     "get_template",
+    "list_decisions",
     "list_templates",
     "load_agent_config",
     "normalize_template",
@@ -100,6 +107,7 @@ __all__ = [
     "render_template",
     "run_instrument",
     "save_agent_config",
+    "save_decision",
     "save_template",
     "test_connection",
     "validate_response",

@@ -33,6 +33,7 @@ from app.strategy.model import (
     UserStrategyRow,
 )
 from app.strategy.rules import (
+    AGENT_CATEGORY,
     DIRECTIONS,
     TIMEFRAMES,
     canonical_json,
@@ -230,6 +231,7 @@ def create_strategy(
     instruments = _resolve_instruments(instrument_ids)
     rule, sizing = _prepare_rule(
         rule_json,
+        category=category,
         timeframe=timeframe,
         direction=direction,
         position_sizing=position_sizing,
@@ -599,11 +601,15 @@ def _insert_version(
         rule_payload.pop("position_sizing", None)
     else:
         rule_payload["position_sizing"] = validate_position_sizing(effective_sizing)
-    normalized_rule, normalized_sizing = normalize_rule(
-        rule_payload,
-        timeframe=effective_timeframe,
-        direction=effective_direction,
-    )
+    if strategy.category == AGENT_CATEGORY:
+        # agent 类别不计算条件规则：规则只留周期、方向与仓位规则。
+        normalized_rule, normalized_sizing = rule_payload, effective_sizing
+    else:
+        normalized_rule, normalized_sizing = normalize_rule(
+            rule_payload,
+            timeframe=effective_timeframe,
+            direction=effective_direction,
+        )
 
     inherited_parameters = _object(current.parameters_json) if current else {}
     effective_parameters = parameters if parameters is not None else inherited_parameters
@@ -761,6 +767,7 @@ def _version_record(
 def _prepare_rule(
     rule_json: Mapping[str, Any],
     *,
+    category: str,
     timeframe: str,
     direction: str,
     position_sizing: Mapping[str, Any] | None,
@@ -777,6 +784,14 @@ def _prepare_rule(
             raise ValidationError("position_sizing 与 rule_json.position_sizing 不一致")
         payload = dict(payload)
         payload["position_sizing"] = declared
+    if category == AGENT_CATEGORY:
+        # agent 类别的规则不参与计算：只保留仓位规则，进场与出场条件留空。
+        if not isinstance(payload, Mapping):
+            raise ValidationError("rule_json 必须是 JSON 对象")
+        unknown = sorted(set(payload) - {"position_sizing"})
+        if unknown:
+            raise ValidationError(f"策略类别 agent 不使用 {', '.join(unknown)}, rule_json 请留空")
+        return payload, payload.get("position_sizing")
     return normalize_rule(payload, timeframe=timeframe, direction=direction)
 
 

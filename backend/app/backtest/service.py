@@ -104,6 +104,10 @@ class BacktestSpec:
     execution_model: str
     initial_capital: Decimal
     costs: CostModel
+    #: agent 回测使用的决策集指纹；条件规则路径没有决策集，为 `None`。
+    agent_decisions_fingerprint: str | None = None
+    #: 区间内没有可用决策的根数（未生成与生成失败同一种处理）；条件规则路径为 `None`。
+    agent_missing_bars: int | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -175,6 +179,8 @@ class BacktestRunRecord:
     metrics: Mapping[str, Decimal]
     portfolio: PortfolioMetrics
     funding_total: Decimal
+    #: agent 回测里没有可用决策的根数；条件规则回测为 `None`。
+    agent_missing_bars: int | None
     result_hash: str
     created_at: datetime
     trades: tuple[ClosedTrade, ...]
@@ -370,6 +376,7 @@ def _prepare(plan: BacktestRunPlan) -> _PreparedRun:
         metrics_json=_metrics_json(metrics),
         portfolio_json=_portfolio_json(portfolio),
         funding_total=quantize_money(result.funding_total),
+        agent_missing_bars=spec.agent_missing_bars,
         result_hash=result_hash,
         created_at=_epoch(created_at),
     )
@@ -426,6 +433,7 @@ def _prepare(plan: BacktestRunPlan) -> _PreparedRun:
         trades=trades,
         equity=tuple(result.equity_curve),
         exposure=exposure,
+        agent_missing_bars=spec.agent_missing_bars,
     )
     return _PreparedRun(
         run_row=run_row,
@@ -669,6 +677,8 @@ class BacktestRunHeader:
     metrics: Mapping[str, Decimal]
     portfolio: PortfolioMetrics
     funding_total: Decimal
+    #: agent 回测里没有可用决策的根数；条件规则回测为 `None`。
+    agent_missing_bars: int | None
     created_at: datetime
 
 
@@ -856,6 +866,9 @@ def _result_hash(spec: BacktestSpec) -> str:
         "initial_capital": decimal_text(spec.initial_capital),
         "costs": spec.costs.as_dict(),
         "request": dict(spec.request),
+        # 决策集也是可复现输入：换一份决策重跑必须得到另一个摘要，否则会被当成同配置重跑。
+        "agent_decisions_fingerprint": spec.agent_decisions_fingerprint,
+        "agent_missing_bars": spec.agent_missing_bars,
     }
     return _sha256(payload)
 
@@ -906,6 +919,7 @@ def _record(
     )
     return BacktestRunRecord(
         run_id=row.run_id,
+        agent_missing_bars=row.agent_missing_bars,
         strategy_version_id=version_id,
         strategy_id=row.strategy_id,
         strategy_version=row.strategy_version,
@@ -951,6 +965,7 @@ def _header(row: BacktestRunRow, version_id: str | None) -> BacktestRunHeader:
     portfolio_raw = json.loads(row.portfolio_json)
     return BacktestRunHeader(
         run_id=row.run_id,
+        agent_missing_bars=row.agent_missing_bars,
         strategy_version_id=version_id,
         strategy_id=row.strategy_id,
         strategy_version=row.strategy_version,

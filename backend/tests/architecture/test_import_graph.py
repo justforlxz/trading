@@ -137,7 +137,11 @@ ALLOWED_DEPS: dict[str, frozenset[str]] = {
     "positions": frozenset({"shared", "db", "activity", "instrument", "market", "exchange"}),
     "indicators": frozenset({"shared"}),
     "strategy": frozenset({"shared", "db", "activity", "instrument", "market", "indicators"}),
-    "backtest": frozenset({"shared", "db", "activity", "instrument", "market", "strategy"}),
+    # 回测在 `strategy` 的目标组合之上撮合与结算；agent 回测的信号来自 `agent` 已落库的
+    # 决策（只读，回测期间不调模型），决策到目标组合的映射放在 `backtest.agent_targets`。
+    "backtest": frozenset(
+        {"shared", "db", "activity", "agent", "instrument", "market", "strategy"}
+    ),
     # 分级处置要覆盖同标的的待批准组合申请（`portfolio_adjustments`）；风险与敞口
     # 还要读持仓快照（`positions`）、复用指标实现 ATR（`indicators`）、读风险阈值
     # （`settings`）。计算仍是纯函数，不反向依赖接口层。

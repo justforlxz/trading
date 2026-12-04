@@ -19,6 +19,7 @@ from app.core import ValidationError
 from app.strategy.conditions import normalize_group
 
 __all__ = [
+    "AGENT_CATEGORY",
     "DIRECTIONS",
     "TIMEFRAMES",
     "canonical_json",
@@ -28,6 +29,9 @@ __all__ = [
 
 TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
 DIRECTIONS = ("long_only", "short_only", "long_short")
+
+#: 由 agent 决策驱动回测的策略类别：条件规则不参与计算，`rule_json` 留空即可。
+AGENT_CATEGORY = "agent"
 
 _RULE_KEYS = frozenset({"timeframe", "direction", "entry", "exit", "position_sizing"})
 _SIZING_KEYS = frozenset({"type", "weight", "max_positions"})

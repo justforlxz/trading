@@ -39,7 +39,8 @@ export function ReplayTradesTable({ rows, instId, cursor, onSelect }: ReplayTrad
           {instId} · 共 {rows.length} 笔，已发生 {occurred} 笔
         </span>
       </div>
-      <div className="overflow-x-auto">
+      {/* 买卖记录在自己的滚动区里翻：行数由后端决定，不能把整页撑长（分页是后续单的事）。 */}
+      <div className="max-h-[420px] overflow-auto min-[901px]:max-h-[520px]">
         <table className="w-full text-sm" data-testid="replay-trades">
           <thead>
             <tr className="border-b text-xs text-muted-foreground">
@@ -49,7 +50,7 @@ export function ReplayTradesTable({ rows, instId, cursor, onSelect }: ReplayTrad
                   scope="col"
                   style={CELL_STYLE}
                   className={cn(
-                    "font-medium",
+                    "sticky top-0 bg-card font-medium",
                     index <= 2 ? "text-left" : "text-right",
                   )}
                 >

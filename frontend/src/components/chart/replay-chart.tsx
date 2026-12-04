@@ -72,7 +72,7 @@ export function ReplayChart({
   return (
     <div ref={containerRef} className={cn(className)} style={{ userSelect: "none" }}>
       <svg
-        className="w-full"
+        className="h-full w-full"
         viewBox={`0 0 ${REPLAY_WIDTH} ${REPLAY_HEIGHT_TOTAL}`}
         role="img"
         aria-label={`${instId} 回放，${mode}模式，显示 ${kline.range.visible} 根`}

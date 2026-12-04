@@ -1039,7 +1039,7 @@ export function CandlestickChart({
                   }}
                 >
                   {band.width >= 24 ? (
-                    <span className="absolute left-1 top-1 whitespace-nowrap text-[10px] text-amber-600 dark:text-amber-400">
+                    <span className="absolute left-1 top-1 whitespace-nowrap text-[10px] text-amber-700 dark:text-amber-400">
                       缺口 {band.missing}
                     </span>
                   ) : null}
@@ -1057,9 +1057,9 @@ export function CandlestickChart({
                       className={cn(
                         "font-mono tabular-nums",
                         item.tone === "up"
-                          ? "text-emerald-600 dark:text-emerald-400"
+                          ? "text-emerald-700 dark:text-emerald-400"
                           : item.tone === "down"
-                            ? "text-rose-600 dark:text-rose-400"
+                            ? "text-rose-700 dark:text-rose-400"
                             : "text-foreground",
                       )}
                     >

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { BacktestChartCandle, BacktestReplayTrade, BacktestTradeRow } from "./api";
+import type { BacktestChartCandle, BacktestTradeFillRow } from "./api";
 import {
   MAX_ZOOM,
   MIN_CANDLE_WIDTH,
@@ -50,49 +50,51 @@ function bars(count: number, cursorPnlBase = 0): ReplayBar[] {
   });
 }
 
-function tradeHistory(): BacktestTradeRow[] {
+/** 接口给的成交腿：一进一出，其余字段是它所属的那笔完整交易。 */
+function fills(exitTime = "2026-01-09T00:00:00Z"): BacktestTradeFillRow[] {
+  const trade = {
+    trade_id: "tr-1",
+    product_key: "AAPL",
+    inst_id: "XAAPL-USDT",
+    inst_type: "SPOT" as const,
+    side: "long" as const,
+    qty: "8.63",
+    entry_time: "2026-01-02T00:00:00Z",
+    entry_price: "101",
+    exit_time: "2026-01-09T00:00:00Z",
+    exit_price: "103",
+    fee: "0.87",
+    slippage: "0.44",
+    funding: null,
+    pnl: "17.26",
+    net_pnl: "16.39",
+    reason: "MA20 下穿 MA60",
+  };
   return [
     {
-      trade_id: "tr-1",
-      product_key: "AAPL",
-      inst_id: "XAAPL-USDT",
-      inst_type: "SPOT",
-      side: "long",
-      qty: "8.63",
-      entry_time: "2026-01-02T00:00:00Z",
-      entry_price: "101",
-      exit_time: "2026-01-09T00:00:00Z",
-      exit_price: "103",
-      fee: "0.87",
-      slippage: "0.44",
-      funding: null,
-      pnl: "17.26",
-      net_pnl: "16.39",
-      reason: "MA20 下穿 MA60",
+      ...trade,
+      kind: "entry",
+      time: "2026-01-02T00:00:00Z",
+      direction: "buy",
+      price: "101",
+      amount: "871.63",
+    },
+    {
+      ...trade,
+      kind: "exit",
+      time: exitTime,
+      direction: "sell",
+      price: "103",
+      amount: "888.89",
     },
   ];
 }
 
-function events(): BacktestReplayTrade[] {
+/** 图表标记只关心「哪一根、买卖方向」，与成交腿的其余字段无关。 */
+function markers(): { index: number; side: "buy" | "sell" }[] {
   return [
-    {
-      index: 1,
-      trade_id: "tr-1",
-      kind: "entry",
-      side: "buy",
-      price: "101",
-      qty: "8.63",
-      amount: "871.63",
-    },
-    {
-      index: 8,
-      trade_id: "tr-1",
-      kind: "exit",
-      side: "sell",
-      price: "103",
-      qty: "8.63",
-      amount: "888.89",
-    },
+    { index: 1, side: "buy" },
+    { index: 8, side: "sell" },
   ];
 }
 
@@ -205,10 +207,10 @@ describe("光标之后的暗色", () => {
   });
 
   it("买卖标记只画已发生的", () => {
-    const geometry = klineGeometry(bars(60), events(), 4, 1);
+    const geometry = klineGeometry(bars(60), markers(), 4, 1);
 
     expect(geometry.markers.map((marker) => marker.direction)).toEqual(["buy"]);
-    const later = klineGeometry(bars(60), events(), 8, 1);
+    const later = klineGeometry(bars(60), markers(), 8, 1);
     expect(later.markers.map((marker) => marker.direction)).toEqual(["buy", "sell"]);
   });
 
@@ -235,27 +237,28 @@ describe("光标之后的暗色", () => {
 });
 
 describe("买卖表行", () => {
-  it("一笔成交一行，只记已发生标记，盈亏与手续费记在平仓行", () => {
-    const rows = fillRows(bars(60), events(), tradeHistory(), 30);
+  it("一腿一行：时间、方向、价格、数量与金额来自这一腿，盈亏与手续费只在平仓行给数", () => {
+    const rows = fillRows(bars(20), fills(), 30);
 
     expect(rows.map((row) => [row.sideLabel, row.pnl, row.fee, row.amount])).toEqual([
       ["买入", null, null, "871.63"],
       ["卖出", "17.26", "0.87", "888.89"],
     ]);
     expect(rows.map((row) => row.time)).toEqual(["2026-01-02 00:00", "2026-01-09 00:00"]);
+    expect(rows.map((row) => row.index)).toEqual([1, 8]);
   });
 
   it("光标之后的成交整行标成 future", () => {
-    const rows = fillRows(bars(60), events(), tradeHistory(), 4);
+    const rows = fillRows(bars(20), fills(), 4);
 
     expect(rows.map((row) => row.future)).toEqual([false, true]);
   });
 
-  it("成交表里没有对应交易的成交不给假数字", () => {
-    const rows = fillRows(bars(60), events(), [], 30);
+  it("时刻不在回放时间轴上的成交仍显示，但不冒充已发生", () => {
+    const rows = fillRows(bars(20), fills("2026-02-01T00:00:00Z"), 4);
 
-    expect(rows.map((row) => row.pnl)).toEqual([null, null]);
-    expect(rows.map((row) => row.fee)).toEqual([null, null]);
+    expect(rows.map((row) => row.index)).toEqual([1, -1]);
+    expect(rows.map((row) => row.future)).toEqual([false, false]);
   });
 });
 

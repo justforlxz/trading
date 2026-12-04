@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   fetchAiSummary,
+  fetchBacktestTrades,
   fetchMarketOverview,
   request,
 } from "./api";
@@ -67,5 +68,39 @@ describe("市场数据接口", () => {
     expect(path).toBe("/api/ai/summary");
     expect(init.method).toBe("POST");
     expect(init.body).toBeUndefined();
+  });
+});
+
+describe("回测交易明细的单页条数", () => {
+  const PAGE = JSON.stringify({
+    run_id: "bt_1",
+    view: "trade",
+    items: [],
+    total: 0,
+    limit: 200,
+    offset: 0,
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("默认就取契约允许的最大一页，调用方不必自己记上限", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(respond(PAGE));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchBacktestTrades("bt_1");
+
+    expect(fetchMock.mock.calls[0][0]).toContain("limit=200");
+  });
+
+  it("超过契约上限的旧调用方被压到 200，不会换回一个 422", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(respond(PAGE));
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 交易明细页历史上按 500 一页取；后端上限是 200，这里必须压住。
+    await fetchBacktestTrades("bt_1", {}, 500, 0);
+
+    expect(fetchMock.mock.calls[0][0]).toContain("limit=200");
   });
 });

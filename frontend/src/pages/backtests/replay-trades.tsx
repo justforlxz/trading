@@ -1,3 +1,4 @@
+import { Button } from "../../components/ui/button";
 import type { FillRow } from "../../lib/backtest-replay";
 import { cn } from "../../lib/utils";
 
@@ -20,127 +21,185 @@ export type ReplayTradesTableProps = {
   /** 当前回放光标所在的那一根；用来标记选中的行。 */
   cursor: number;
   onSelect: (index: number) => void;
+  /** 筛选后的成交腿总数；页数由它与每页条数算出来。 */
+  total: number;
+  /** 每页条数。 */
+  limit: number;
+  /** 本页第一条在全部成交腿里的位置。 */
+  offset: number;
+  onPageChange: (offset: number) => void;
+  /** 正在读取本页：翻页按钮先禁用，避免连点翻过两页。 */
+  loading?: boolean;
+  /** 读取失败：只显示原因，不展示上一页的旧行。 */
+  error?: string | null;
 };
 
 /**
- * 买卖表：一笔成交一行，时间轴顺序。
+ * 买卖表：一腿一行，按成交时刻顺序，分页由后端完成。
  *
  * 光标之后的成交整行暗色（`data-future="1"` + `opacity-50`）；点任意一行把回放跳到那一刻。
- * 盈亏与手续费在库里按「一笔完整交易」记，因此只出现在平仓行，开仓行写「—」，表脚注明口径。
+ * 盈亏与手续费按「一笔完整交易」记，因此只出现在平仓行，开仓行写「—」，表脚注明口径。
+ * 表体固定 380px 高、自己滚动：每页 20 行也装得下，整页不会被表格撑长。
  */
-export function ReplayTradesTable({ rows, instId, cursor, onSelect }: ReplayTradesTableProps) {
-  const occurred = rows.filter((row) => !row.future).length;
+export function ReplayTradesTable({
+  rows,
+  instId,
+  cursor,
+  onSelect,
+  total,
+  limit,
+  offset,
+  onPageChange,
+  loading = false,
+  error = null,
+}: ReplayTradesTableProps) {
+  const size = Math.max(1, limit);
+  const pageCount = Math.max(1, Math.ceil(total / size));
+  const page = Math.min(pageCount, Math.floor(offset / size) + 1);
+  const lastOffset = Math.max(0, (pageCount - 1) * size);
 
   return (
     <div>
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-3">
         <h3 className="text-base font-semibold tracking-tight">买卖记录</h3>
-        <span className="text-[11px] text-muted-foreground">
-          {instId} · 共 {rows.length} 笔，已发生 {occurred} 笔
+        <span className="text-[11px] text-muted-foreground" data-testid="replay-trades-total">
+          {`${instId} · 共 ${total} 条`}
         </span>
       </div>
-      {/* 买卖记录在自己的滚动区里翻：行数由后端决定，不能把整页撑长（分页是后续单的事）。 */}
-      <div className="max-h-[420px] overflow-auto min-[901px]:max-h-[520px]">
-        <table className="w-full text-sm" data-testid="replay-trades">
-          <thead>
-            <tr className="border-b text-xs text-muted-foreground">
-              {COLUMNS.map((column, index) => (
-                <th
-                  key={column}
-                  scope="col"
-                  style={CELL_STYLE}
-                  className={cn(
-                    "sticky top-0 bg-card font-medium",
-                    index <= 2 ? "text-left" : "text-right",
-                  )}
-                >
-                  {column}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={COLUMNS.length} style={CELL_STYLE} className="text-muted-foreground">
-                  这次回测没有成交。
-                </td>
-              </tr>
-            ) : (
-              rows.map((row) => {
-                const buy = row.side === "buy";
-                const selected = row.index === cursor;
-                return (
-                  <tr
-                    key={row.key}
-                    data-future={row.future ? "1" : "0"}
-                    data-index={row.index}
-                    aria-selected={selected}
-                    title={`跳到第 ${row.index + 1} 根`}
-                    onClick={() => onSelect(row.index)}
-                    style={{ height: ROW_HEIGHT, cursor: "pointer" }}
+      {error !== null ? (
+        <p className="px-4 py-8 text-center text-sm text-destructive">{error}</p>
+      ) : (
+        <div
+          className="max-h-[380px] overflow-auto"
+          data-testid="replay-trades-scroll"
+          data-max-height="380"
+        >
+          <table className="w-full text-sm" data-testid="replay-trades">
+            <thead>
+              <tr className="border-b text-xs text-muted-foreground">
+                {COLUMNS.map((column, index) => (
+                  <th
+                    key={column}
+                    scope="col"
+                    style={CELL_STYLE}
                     className={cn(
-                      "border-b last:border-0 transition-colors hover:bg-accent/60",
-                      row.future ? "opacity-50" : null,
-                      selected ? "bg-accent/40" : null,
+                      "sticky top-0 bg-card font-medium",
+                      index <= 2 ? "text-left" : "text-right",
                     )}
                   >
-                    <td style={CELL_STYLE} className="font-mono text-[11px] text-muted-foreground">
-                      {row.time}
-                    </td>
-                    <td style={CELL_STYLE} className="font-mono text-xs">
-                      {instId}
-                    </td>
-                    <td
-                      style={CELL_STYLE}
+                    {column}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 ? (
+                <tr>
+                  <td colSpan={COLUMNS.length} style={CELL_STYLE} className="text-muted-foreground">
+                    本页没有成交。
+                  </td>
+                </tr>
+              ) : (
+                rows.map((row) => {
+                  const buy = row.side === "buy";
+                  const selected = row.index === cursor;
+                  return (
+                    <tr
+                      key={row.key}
+                      data-future={row.future ? "1" : "0"}
+                      data-index={row.index}
+                      aria-selected={selected}
+                      title={row.index < 0 ? "该时刻不在回放时间轴上" : `跳到第 ${row.index + 1} 根`}
+                      onClick={() => row.index >= 0 && onSelect(row.index)}
+                      style={{ height: ROW_HEIGHT, cursor: "pointer" }}
                       className={cn(
-                        "text-xs",
-                        buy
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-rose-600 dark:text-rose-400",
+                        "border-b last:border-0 transition-colors hover:bg-accent/60",
+                        row.future ? "opacity-50" : null,
+                        selected ? "bg-accent/40" : null,
                       )}
                     >
-                      {row.sideLabel}
-                    </td>
-                    <td style={CELL_STYLE} className="text-right font-mono text-xs tabular-nums">
-                      {row.price}
-                    </td>
-                    <td style={CELL_STYLE} className="text-right font-mono text-xs tabular-nums">
-                      {row.qty}
-                    </td>
-                    <td style={CELL_STYLE} className="text-right font-mono text-xs tabular-nums">
-                      {row.amount}
-                    </td>
-                    <td
-                      style={CELL_STYLE}
-                      className={cn(
-                        "text-right font-mono text-xs tabular-nums",
-                        row.pnl === null
-                          ? "text-muted-foreground"
-                          : row.pnl.startsWith("-")
-                            ? "text-rose-600 dark:text-rose-400"
-                            : "text-emerald-600 dark:text-emerald-400",
-                      )}
-                    >
-                      {row.pnl ?? "—"}
-                    </td>
-                    <td
-                      style={CELL_STYLE}
-                      className="text-right font-mono text-xs tabular-nums text-muted-foreground"
-                    >
-                      {row.fee ?? "—"}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+                      <td style={CELL_STYLE} className="font-mono text-[11px] text-muted-foreground">
+                        {row.time}
+                      </td>
+                      <td style={CELL_STYLE} className="font-mono text-xs">
+                        {instId}
+                      </td>
+                      <td
+                        style={CELL_STYLE}
+                        className={cn(
+                          "text-xs",
+                          buy
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400",
+                        )}
+                      >
+                        {row.sideLabel}
+                      </td>
+                      <td style={CELL_STYLE} className="text-right font-mono text-xs tabular-nums">
+                        {row.price}
+                      </td>
+                      <td style={CELL_STYLE} className="text-right font-mono text-xs tabular-nums">
+                        {row.qty}
+                      </td>
+                      <td style={CELL_STYLE} className="text-right font-mono text-xs tabular-nums">
+                        {row.amount}
+                      </td>
+                      <td
+                        style={CELL_STYLE}
+                        className={cn(
+                          "text-right font-mono text-xs tabular-nums",
+                          row.pnl === null
+                            ? "text-muted-foreground"
+                            : row.pnl.startsWith("-")
+                              ? "text-rose-600 dark:text-rose-400"
+                              : "text-emerald-600 dark:text-emerald-400",
+                        )}
+                      >
+                        {row.pnl ?? "—"}
+                      </td>
+                      <td
+                        style={CELL_STYLE}
+                        className="text-right font-mono text-xs tabular-nums text-muted-foreground"
+                      >
+                        {row.fee ?? "—"}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2">
+        <p className="text-[11px] text-muted-foreground">
+          暗色行表示回放光标之后、尚未发生的成交；点任意一行可把回放跳到那一刻。盈亏与手续费按
+          一笔完整交易记账，因此只在平仓行显示。
+        </p>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => onPageChange(Math.max(0, offset - size))}
+            disabled={loading || error !== null || page <= 1}
+          >
+            上一页
+          </Button>
+          <span className="text-[11px] text-muted-foreground" data-testid="replay-trades-pager">
+            {`第 ${page} / ${pageCount} 页`}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => onPageChange(Math.min(lastOffset, offset + size))}
+            disabled={loading || error !== null || page >= pageCount}
+          >
+            下一页
+          </Button>
+        </div>
       </div>
-      <p className="border-t px-4 py-2 text-[11px] text-muted-foreground">
-        暗色行表示回放光标之后、尚未发生的成交；点任意一行可把回放跳到那一刻。盈亏与手续费按
-        一笔完整交易记账，因此只在平仓行显示。
-      </p>
     </div>
   );
 }

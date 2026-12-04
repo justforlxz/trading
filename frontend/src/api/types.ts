@@ -520,7 +520,11 @@ export interface paths {
         };
         /**
          * List Backtest Trades
-         * @description 按方向、盈亏结果与标的筛选交易明细，分页返回本页与总条数。
+         * @description 买卖记录分页：默认一腿一行（`fill`），`view=trade` 回到一笔交易一行。
+         *
+         *     `limit` 上限 200、`offset` 不小于 0：越界由查询校验直接返回 422 并指出是哪一项。
+         *     两种视图的筛选与分页都在库里完成（`LIMIT/OFFSET`），`total` 给出筛选后的总行数，
+         *     前端据此算页数；排序稳定，翻页不重不漏。
          */
         get: operations["list_backtest_trades_api_backtests__run_id__trades_get"];
         put?: never;
@@ -3275,10 +3279,75 @@ export interface components {
             trade_id: string;
         };
         /**
+         * BacktestTradeFill
+         * @description 买卖记录的一行：默认是一条成交腿，`view=trade` 时是一笔完整交易。
+         *
+         *     `kind` / `time` / `direction` / `price` / `amount` 描述这一腿（开仓或平仓）；其余
+         *     字段来自它所属的整笔交易——盈亏与手续费本来就是整笔交易的账，表格只在平仓行显示，
+         *     因此不在两腿之间拆分。`view=trade` 时这几个腿字段为 null，其余字段与改动前逐字
+         *     一致：交易明细页与 CSV 导出读的还是同一组字段。
+         */
+        BacktestTradeFill: {
+            /** Amount */
+            amount?: string | null;
+            /** Direction */
+            direction?: ("buy" | "sell") | null;
+            /** Entry Price */
+            entry_price: string;
+            /** Entry Time */
+            entry_time: string;
+            /** Exit Price */
+            exit_price: string;
+            /** Exit Time */
+            exit_time: string;
+            /** Fee */
+            fee: string;
+            /** Funding */
+            funding?: string | null;
+            /** Inst Id */
+            inst_id: string;
+            /**
+             * Inst Type
+             * @enum {string}
+             */
+            inst_type: "SPOT" | "SWAP";
+            /** Kind */
+            kind?: ("entry" | "exit") | null;
+            /** Net Pnl */
+            net_pnl: string;
+            /** Pnl */
+            pnl: string;
+            /** Price */
+            price?: string | null;
+            /** Product Key */
+            product_key: string;
+            /** Qty */
+            qty: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "long" | "short";
+            /** Slippage */
+            slippage: string;
+            /** Time */
+            time?: string | null;
+            /** Trade Id */
+            trade_id: string;
+        };
+        /**
          * BacktestTradeListResponse
+         * @description 交易明细分页：`view=fill` 一腿一行（买卖记录表），`view=trade` 一笔交易一行。
+         *
+         *     默认视图把每笔完整交易拆成开仓与平仓两条腿，按成交时刻排序，`total` 是腿数；需要
+         *     一笔交易一行时传 `view=trade`，除腿字段为空外，字段与改动前逐字一致。
          * @example {
          *       "items": [
          *         {
+         *           "amount": "888.89",
+         *           "direction": "sell",
          *           "entry_price": "101",
          *           "entry_time": "2026-11-06T00:00:00Z",
          *           "exit_price": "103",
@@ -3286,25 +3355,29 @@ export interface components {
          *           "fee": "0.87",
          *           "inst_id": "XAAPL-USDT",
          *           "inst_type": "SPOT",
+         *           "kind": "exit",
          *           "net_pnl": "16.39",
          *           "pnl": "17.26",
+         *           "price": "103",
          *           "product_key": "XAAPL",
          *           "qty": "8.63",
          *           "reason": "MA20 下穿 MA60",
          *           "side": "long",
          *           "slippage": "0.44",
+         *           "time": "2026-11-08T00:00:00Z",
          *           "trade_id": "tr_0001"
          *         }
          *       ],
          *       "limit": 100,
          *       "offset": 0,
          *       "run_id": "bt_0001",
-         *       "total": 1
+         *       "total": 1,
+         *       "view": "fill"
          *     }
          */
         BacktestTradeListResponse: {
             /** Items */
-            items: components["schemas"]["BacktestTrade"][];
+            items: components["schemas"]["BacktestTradeFill"][];
             /** Limit */
             limit: number;
             /** Offset */
@@ -3313,6 +3386,12 @@ export interface components {
             run_id: string;
             /** Total */
             total: number;
+            /**
+             * View
+             * @default fill
+             * @enum {string}
+             */
+            view: "fill" | "trade";
         };
         /**
          * Candle
@@ -10118,6 +10197,7 @@ export interface operations {
     list_backtest_trades_api_backtests__run_id__trades_get: {
         parameters: {
             query?: {
+                view?: "fill" | "trade";
                 side?: string | null;
                 result?: string | null;
                 inst_id?: string | null;

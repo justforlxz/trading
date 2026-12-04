@@ -24,7 +24,12 @@ function bars(count: number): ReplayBar[] {
   });
 }
 
-function render(count: number, cursor: number, zoom = 1): string {
+function render(
+  count: number,
+  cursor: number,
+  zoom = 1,
+  focus: { index: number; label: string } | null = null,
+): string {
   return renderToStaticMarkup(
     createElement(ReplayChart, {
       bars: bars(count),
@@ -34,6 +39,7 @@ function render(count: number, cursor: number, zoom = 1): string {
       ],
       cursor,
       zoom,
+      focus,
       onZoomChange: () => undefined,
       instId: "XAAPL-USDT",
     }),
@@ -98,5 +104,37 @@ describe("回放图 DOM", () => {
     const later = render(60, 5);
     expect(count(later, /data-marker="buy"/g)).toBe(1);
     expect(count(later, /data-marker="sell"/g)).toBe(1);
+  });
+
+  it("定位到某一笔：窗口变成 ±60 根，常驻标记一个不少，另加一个带 #N 的琥珀圆点", () => {
+    const overview = render(370, 369);
+    const focused = render(370, 369, 1, { index: 200, label: "#3" });
+
+    expect(overview).toContain('data-visible="370"');
+    expect(focused).toContain('data-visible="121"');
+    expect(overview).toContain('data-markers="2"');
+    expect(focused).toContain('data-markers="3"');
+    // 常驻的两个买卖点仍在，没有被定位标记替换。
+    expect(count(focused, /data-marker="buy"/g)).toBe(1);
+    expect(count(focused, /data-marker="sell"/g)).toBe(1);
+    expect(count(focused, /data-marker="focus"/g)).toBe(1);
+    expect(focused).toContain('data-focus-index="200"');
+    expect(focused).toContain("#3");
+    expect(focused).toContain("fill-amber-500");
+  });
+
+  it("回到全览：窗口还原、标记数回到常驻数量，圆点消失", () => {
+    const focused = render(370, 369, 1, { index: 200, label: "#3" });
+    const reset = render(370, 369);
+
+    expect(focused).toContain('data-markers="3"');
+    expect(reset).toContain('data-markers="2"');
+    expect(reset).toContain('data-visible="370"');
+    expect(count(reset, /data-marker="focus"/g)).toBe(0);
+  });
+
+  it("边界处不越界：第一根与最后一根各只有一侧的上下文", () => {
+    expect(render(370, 369, 1, { index: 0, label: "#1" })).toContain('data-visible="61"');
+    expect(render(370, 369, 1, { index: 369, label: "#9" })).toContain('data-visible="61"');
   });
 });

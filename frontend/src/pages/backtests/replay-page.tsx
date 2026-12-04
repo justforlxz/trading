@@ -20,11 +20,12 @@ import {
   mergeReplayBars,
   parseRunIds,
   shortMoment,
+  visibleRange,
   windowLabel,
-  windowRange,
   zoomAll,
   zoomIn,
   zoomOut,
+  type FillRow,
 } from "../../lib/backtest-replay";
 import { formatParams } from "./format";
 import { ReplaySummary } from "./replay-summary";
@@ -78,6 +79,8 @@ export default function BacktestReplayPage() {
 
   const [cursor, setCursor] = useState(0);
   const [zoom, setZoom] = useState(1);
+  // 定位到某一笔：`index` 是它在时间轴上的那一根，`label` 是全局序号（`#N`），`key` 用来高亮那一行。
+  const [focus, setFocus] = useState<{ index: number; label: string; key: string } | null>(null);
   const [playing, setPlaying] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -126,6 +129,7 @@ export default function BacktestReplayPage() {
         setReplay(nextReplay);
         // 默认显示全部，且光标停在最后一根：进入页面先看到完整结果，回放从「全部已发生」开始。
         setZoom(1);
+        setFocus(null);
         setCursor(Math.max(0, nextReplay.points.length - 1));
       })
       .catch((reason: unknown) => {
@@ -173,7 +177,8 @@ export default function BacktestReplayPage() {
   const total = bars.length;
   const lastIndex = Math.max(0, total - 1);
   const safeCursor = Math.min(cursor, lastIndex);
-  const range = windowRange(total, zoom, safeCursor);
+  const focusIndex = focus === null ? null : focus.index;
+  const range = visibleRange(total, zoom, safeCursor, focusIndex);
   const lineMode = isLineMode(range);
   const rows = useMemo(
     () => (pageTrades === null ? [] : fillRows(bars, pageTrades.items, safeCursor)),
@@ -216,6 +221,41 @@ export default function BacktestReplayPage() {
       setCursor(Math.min(Math.max(0, index), lastIndex));
     },
     [stopPlayback, lastIndex],
+  );
+
+  /** 回到全览：清掉定位并把窗口还原到全部。按钮与 `Esc` 走同一条路。 */
+  const resetView = useCallback(() => {
+    setFocus(null);
+    setZoom(zoomAll());
+  }, []);
+
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => {
+      if (event.key === "Escape") resetView();
+    };
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  }, [resetView]);
+
+  /**
+   * 点一行（或键盘 `Enter` / `Space`）：把窗口居中到那一笔，并记下它在全表里的序号。
+   *
+   * 行号是全局序号：翻到第 2 页的第 5 行是第 25 笔，不是第 5 笔。定位只挪窗口，
+   * 不动回放光标，也不重新取数。
+   */
+  const focusRow = useCallback(
+    (row: FillRow, position: number) => {
+      if (row.index < 0) return;
+      stopPlayback();
+      setFocus({ index: row.index, label: `#${pageOffset + position + 1}`, key: row.key });
+    },
+    [pageOffset, stopPlayback],
+  );
+
+  // 图上的买卖点按交易记：一笔一个进场标记，多头蓝↑、空头紫↓。
+  const tradeMarkers = useMemo(
+    () => (replay?.trades ?? []).filter((trade) => trade.kind === "entry"),
+    [replay],
   );
 
   const cursorPoint = replay?.points.find((point) => point.index === safeCursor) ?? null;
@@ -295,10 +335,21 @@ export default function BacktestReplayPage() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => setZoom(zoomAll())}
+                      onClick={resetView}
                     >
                       全部
                     </Button>
+                    {focus === null ? null : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        data-testid="replay-reset-view"
+                        onClick={resetView}
+                      >
+                        回到全览
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       size="sm"
@@ -334,6 +385,9 @@ export default function BacktestReplayPage() {
                 <span className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
                   <span aria-live="polite">{windowLabel(range, total)}</span>
                   <span data-testid="replay-mode">当前模式：{lineMode ? "折线" : "蜡烛"}</span>
+                  {focus === null ? null : (
+                    <span data-testid="replay-focus-label">定位 {focus.label}</span>
+                  )}
                 </span>
               </div>
 
@@ -353,9 +407,10 @@ export default function BacktestReplayPage() {
                     <ReplayChart
                       className="h-full"
                       bars={bars}
-                      trades={replay?.trades ?? []}
+                      trades={tradeMarkers}
                       cursor={safeCursor}
                       zoom={zoom}
+                      focus={focus}
                       onZoomChange={setZoom}
                       instId={activeDetail.run.inst_id}
                     />
@@ -376,7 +431,7 @@ export default function BacktestReplayPage() {
                 />
                 <p className="text-[11px] text-muted-foreground">
                   默认显示全部；蜡烛宽度不足 3px 时自动切换为折线。滚轮或 ± 缩放，切换标的后 K
-                  线与累计收益一起换。
+                  线与累计收益一起换。点买卖记录任意一行把图放大并居中到那一笔，Esc 或「回到全览」恢复。
                 </p>
               </div>
             </Card>
@@ -385,8 +440,8 @@ export default function BacktestReplayPage() {
               <ReplayTradesTable
                 rows={rows}
                 instId={activeDetail.run.inst_id}
-                cursor={safeCursor}
-                onSelect={jumpTo}
+                selectedKey={focus === null ? null : focus.key}
+                onSelect={focusRow}
                 total={pageTrades?.total ?? 0}
                 limit={TRADES_PAGE_LIMIT}
                 offset={pageOffset}

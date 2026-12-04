@@ -24,6 +24,8 @@ export type ReplayChartProps = {
   trades: readonly { index: number; side: "buy" | "sell" }[];
   cursor: number;
   zoom: number;
+  /** 定位到某一笔：窗口按它以 ±60 根居中，并叠一个琥珀圆点标 `#N`；null 是全览。 */
+  focus?: { index: number; label: string } | null;
   onZoomChange: (zoom: number) => void;
   instId: string;
   className?: string;
@@ -41,12 +43,14 @@ export function ReplayChart({
   trades,
   cursor,
   zoom,
+  focus = null,
   onZoomChange,
   instId,
   className,
 }: ReplayChartProps) {
-  const kline = klineGeometry(bars, trades, cursor, zoom);
-  const equity = equityGeometry(bars, cursor, zoom);
+  const focusIndex = focus === null ? null : focus.index;
+  const kline = klineGeometry(bars, trades, cursor, zoom, focusIndex);
+  const equity = equityGeometry(bars, cursor, zoom, focusIndex);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onZoomChangeRef = useRef(onZoomChange);
   onZoomChangeRef.current = onZoomChange;
@@ -79,7 +83,17 @@ export function ReplayChart({
         data-testid="replay-chart"
         data-mode={mode}
         data-visible={kline.range.visible}
+        data-markers={kline.markers.length + (kline.focusMarker === null ? 0 : 1)}
+        data-focus-index={focusIndex === null ? undefined : focusIndex}
       >
+        <defs>
+          {/* 标记常驻（含窗口外的），绘制时裁到绘图区里，不糊到左侧价格刻度上。 */}
+          <clipPath id="replay-plot-clip">
+            <path
+              d={`M${REPLAY_LABEL_WIDTH},0H${plotRight}V${KLINE_HEIGHT}H${REPLAY_LABEL_WIDTH}Z`}
+            />
+          </clipPath>
+        </defs>
         <g data-chart="kline">
           {kline.priceTicks.map((tick) => (
             <g key={`tick-${tick.y}`}>
@@ -144,24 +158,49 @@ export function ReplayChart({
             />
           )}
 
-          {kline.markers.map((marker) => (
-            <polygon
-              key={`${marker.direction}-${marker.index}`}
-              points={
-                marker.direction === "buy"
-                  ? `${marker.x},${marker.y + 8} ${marker.x - 5},${marker.y} ${marker.x + 5},${marker.y}`
-                  : `${marker.x},${marker.y - 8} ${marker.x - 5},${marker.y} ${marker.x + 5},${marker.y}`
-              }
-              className={
-                marker.direction === "buy"
-                  ? "fill-emerald-600 dark:fill-emerald-400"
-                  : "fill-rose-600 dark:fill-rose-400"
-              }
-              data-marker={marker.direction}
+          <g clipPath="url(#replay-plot-clip)">
+            {kline.markers.map((marker, position) => (
+              <polygon
+                key={`${marker.direction}-${marker.index}-${position}`}
+                points={
+                  marker.direction === "buy"
+                    ? `${marker.x},${marker.y + 8} ${marker.x - 5},${marker.y} ${marker.x + 5},${marker.y}`
+                    : `${marker.x},${marker.y - 8} ${marker.x - 5},${marker.y} ${marker.x + 5},${marker.y}`
+                }
+                className={
+                  marker.direction === "buy"
+                    ? "fill-sky-500 dark:fill-sky-400"
+                    : "fill-purple-500 dark:fill-purple-400"
+                }
+                data-marker={marker.direction}
+              >
+                <title>{marker.direction === "buy" ? "买入" : "卖出"}</title>
+              </polygon>
+            ))}
+          </g>
+
+          {kline.focusMarker === null || focus === null ? null : (
+            <g
+              data-testid="replay-focus-marker"
+              data-marker="focus"
+              data-focus-index={kline.focusMarker.index}
             >
-              <title>{marker.direction === "buy" ? "买入" : "卖出"}</title>
-            </polygon>
-          ))}
+              <circle
+                cx={kline.focusMarker.x}
+                cy={kline.focusMarker.y}
+                r={5}
+                className="fill-amber-500 stroke-background"
+                strokeWidth={1.5}
+              />
+              <text
+                x={kline.focusMarker.x + 8}
+                y={kline.focusMarker.y + 4}
+                className="fill-amber-600 text-[10px] dark:fill-amber-400"
+              >
+                {focus.label}
+              </text>
+            </g>
+          )}
 
           <line
             x1={kline.cursorX}

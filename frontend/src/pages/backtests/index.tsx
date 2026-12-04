@@ -1,14 +1,9 @@
+import { Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { PageHeading } from "../../components/layout/page-parts";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "../../components/ui/card";
+import { Button } from "../../components/ui/button";
 import {
   deleteBacktest,
   fetchBacktest,
@@ -25,16 +20,17 @@ import {
   type StrategyVersionDetail,
 } from "../../lib/api";
 import { replayHref } from "../../lib/backtest-replay";
-import { BacktestLaunchForm } from "../strategies/backtest-launch-form";
 import { BacktestDetailPanel } from "./backtest-detail";
 import { BacktestHistoryPanel } from "./backtest-history";
+import { BacktestLaunchDialog } from "./backtest-launch-dialog";
 import { BacktestRankingPanel } from "./backtest-ranking";
 
 /**
- * 回测页：发起回测 → 排名 → 历史结果 → 单条结果。
+ * 回测页：发起回测（弹窗）→ 排名 → 历史结果 → 单条结果。
  *
- * 入口是「策略与回测」页共用的 `BacktestLaunchForm`（版本、标的、区间、周期与回填成本预览），
- * 发起后直接进回放页。指标、逐腿贡献、净敞口都由后端算好返回，前端不做派生计算。
+ * 发起入口是「策略与回测」页共用的 `BacktestLaunchForm`（版本、标的、区间、周期与回填成本预览），
+ * 收在弹窗里，页面只留一个「新建回测」按钮；发起后直接进回放页。排名与历史结果是两块独立
+ * Card，各自滚动。指标、逐腿贡献、净敞口都由后端算好返回，前端不做派生计算。
  */
 export default function BacktestsPage() {
   const [dataSource, setDataSource] = useState<BacktestDataSource>("okx_spot");
@@ -47,6 +43,7 @@ export default function BacktestsPage() {
   const [versions, setVersions] = useState<StrategyVersionDetail[]>([]);
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [launchOpen, setLaunchOpen] = useState(false);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryRunId = searchParams.get("run");
@@ -132,6 +129,7 @@ export default function BacktestsPage() {
   };
 
   const launched = (batch: BacktestBatchResponse) => {
+    setLaunchOpen(false);
     void reload(dataSource, metric).catch(() => undefined);
     // 一批回测按标的分成多条运行，回放页按这批运行标识打开，标题行右侧可以逐个切换。
     navigate(replayHref(batch.run_ids));
@@ -143,6 +141,12 @@ export default function BacktestsPage() {
         eyebrow="Backtests"
         title="回测"
         description="选策略版本、标的与区间发起回测，发起后直接进 K 线回放；下面的排行与历史结果按数据源分开查看，数值全部来自后端。"
+        actions={
+          <Button onClick={() => setLaunchOpen(true)}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            新建回测
+          </Button>
+        }
       />
 
       {error ? (
@@ -168,36 +172,6 @@ export default function BacktestsPage() {
           </span>
         </label>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>发起回测</CardTitle>
-            <CardDescription>
-              标的多选、时间范围五档或自定义天数；周期按范围推荐、可手动改，改后立刻显示要补多少根
-              K 线。数据不足的标的在勾选处直接标注最早可用时间。
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {versionsError !== null ? (
-              <p className="text-sm text-destructive">{versionsError}</p>
-            ) : versions.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                还没有可发起回测的策略版本。先在{" "}
-                <Link to="/strategies" className="underline underline-offset-4">
-                  策略与回测
-                </Link>{" "}
-                里建一个。
-              </p>
-            ) : (
-              <BacktestLaunchForm
-                versions={versions}
-                runSource={dataSource}
-                onRunSourceChange={setDataSource}
-                onLaunched={launched}
-              />
-            )}
-          </CardContent>
-        </Card>
-
         <BacktestRankingPanel
           ranking={ranking}
           metric={metric}
@@ -215,6 +189,16 @@ export default function BacktestsPage() {
 
         {detail ? <BacktestDetailPanel detail={detail} /> : null}
       </div>
+
+      <BacktestLaunchDialog
+        open={launchOpen}
+        versions={versions}
+        versionsError={versionsError}
+        runSource={dataSource}
+        onRunSourceChange={setDataSource}
+        onLaunched={launched}
+        onClose={() => setLaunchOpen(false)}
+      />
     </>
   );
 }

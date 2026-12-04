@@ -15,18 +15,12 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal, InvalidOperation
-from typing import Any
 
 from app.agent.prompt import (
-    DEFAULT_STOP_MULT,
     DEFAULT_TEMPLATE,
-    DEFAULT_TP_MULT,
     AgentTemplate,
-    InstrumentMeta,
     PositionContext,
     RenderedPrompt,
-    RiskConventions,
     build_variables,
     normalize_template,
     prompt_hash,
@@ -34,8 +28,9 @@ from app.agent.prompt import (
     template_from_store,
     template_to_store,
 )
+from app.agent.service import conventions_from_settings, instrument_meta
 from app.core import Bar, NotFound, Timeframe, ValidationError
-from app.instrument import Instrument, display_symbol, get_instrument
+from app.instrument import Instrument, get_instrument
 from app.market import load_candles, resolve_candle_source
 from app.settings import SettingsRecord, read_settings, save_settings
 from app.shared import bar_seconds
@@ -53,9 +48,6 @@ __all__ = [
 INDICATOR_LOOKBACK_BARS = 120
 #: 多取一倍的根数再截取：停牌、缺口会让「按根数 × 周期」算出的起点落在更近的位置。
 _LOOKBACK_MULTIPLIER = 2
-#: 设置文档里没写单笔权重上限时的兜底百分比。
-_FALLBACK_WEIGHT_PERCENT = Decimal("35")
-_ONE_HUNDRED = Decimal(100)
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,9 +145,9 @@ def render_preview(
     started = time.perf_counter()
     variables = build_variables(
         [candle for candle in bars if candle.confirm],
-        meta=_meta(instrument, canonical),
+        meta=instrument_meta(instrument, canonical),
         position=position or PositionContext(),
-        conventions=_conventions(settings),
+        conventions=conventions_from_settings(settings),
         as_of=moment,
         bars_count=template.bars_count,
     )
@@ -223,37 +215,6 @@ def _load_window(
         end=as_of + timedelta(seconds=1),
         source=resolve_candle_source(instrument, bar),
     )
-
-
-def _meta(instrument: Instrument, bar: str) -> InstrumentMeta:
-    return InstrumentMeta(
-        inst_id=instrument.symbol,
-        display_symbol=display_symbol(instrument),
-        inst_type=instrument.inst_type,
-        bar=bar,
-        quote_ccy=instrument.quote_currency,
-    )
-
-
-def _conventions(settings: SettingsRecord) -> RiskConventions:
-    """风控约定来自设置文档的 `risk` 分组；读不到就用默认值。"""
-
-    percent = _decimal(settings.risk.get("max_single_instrument_weight_pct"))
-    weight = (percent if percent is not None else _FALLBACK_WEIGHT_PERCENT) / _ONE_HUNDRED
-    return RiskConventions(
-        max_weight=weight,
-        default_stop_mult=DEFAULT_STOP_MULT,
-        default_tp_mult=DEFAULT_TP_MULT,
-    )
-
-
-def _decimal(value: Any) -> Decimal | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
-        return None
-    try:
-        return Decimal(str(value).strip())
-    except InvalidOperation:
-        return None
 
 
 def _content(template: AgentTemplate) -> tuple[str, str, str, int]:

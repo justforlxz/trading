@@ -13,6 +13,7 @@
 - `backfill`：按「标的 + 区间 + 周期」补齐 K 线缺口，接口只受理，进度在内存里查。
 """
 
+from app.jobs.agent_decisions import AgentDecisionQueue, GenerationJobView
 from app.jobs.backfill import BackfillJobView, BackfillQueue
 from app.jobs.candle_refresh import (
     MAX_REFRESH_DAYS,
@@ -70,8 +71,10 @@ __all__ = [
     "SYNC_DATASETS",
     "WATCHLIST_BAR",
     "WATCHLIST_DAYS",
+    "AgentDecisionQueue",
     "BackfillJobView",
     "BackfillQueue",
+    "GenerationJobView",
     "MarketDataScheduler",
     "OnDemandSyncScheduler",
     "QueueOutcome",

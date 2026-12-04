@@ -8,11 +8,26 @@
 - **提示词模板**：设置文档里维护的 system / user 模板与行情根数，渲染是纯函数，
   同一（模板版本 + 变量值）必然得到同一段文本与同一个 `prompt_hash`。
 - **响应校验**：把模型回复按六条规则降级成结构化决策，坏响应不中断整轮。
+- **逐根生成**：读一次 K 线切片，按时间顺序一根一根渲染提示词、取响应、校验并落库
+  （`agent_decisions`），带 `prompt_hash` 缓存、断点续跑与失败降级。并行的装配（守护
+  线程队列与并发上限）在 `app.jobs`。
 
-决策生成（逐根调用模型）与回测接入不在本域，属于后续节点。
+回测接入（策略类别 `agent`、逐根止盈止损）不在本域，属于后续节点。
 """
 
 from app.agent.client import AgentChatError, OpenAiCompatibleProvider
+from app.agent.decisions import DECISION_STATUSES
+from app.agent.generate import (
+    BarOutcome,
+    Chat,
+    GenerationPlan,
+    GenerationPlanItem,
+    InstrumentOutcome,
+    plan_generation,
+    run_instrument,
+)
+from app.agent.model import AgentDecisionRow
+from app.agent.position import DEFAULT_EQUITY, VirtualPosition, advance_position
 from app.agent.preview import (
     PromptPreview,
     get_template,
@@ -49,19 +64,29 @@ from app.agent.service import (
 __all__ = [
     "BARS_COUNT_RANGE",
     "CONTRACT_TEXT",
+    "DECISION_STATUSES",
     "DEFAULT_BARS_COUNT",
+    "DEFAULT_EQUITY",
     "DEFAULT_TEMPLATE",
     "VARIABLE_NAMES",
     "AgentChatError",
     "AgentConfig",
     "AgentDecision",
+    "AgentDecisionRow",
     "AgentTemplate",
     "AgentTestResult",
+    "BarOutcome",
+    "Chat",
+    "GenerationPlan",
+    "GenerationPlanItem",
     "InstrumentMeta",
+    "InstrumentOutcome",
     "OpenAiCompatibleProvider",
     "PositionContext",
     "PromptPreview",
     "RiskConventions",
+    "VirtualPosition",
+    "advance_position",
     "build_variables",
     "chat_completion",
     "get_template",
@@ -69,9 +94,11 @@ __all__ = [
     "load_agent_config",
     "normalize_template",
     "placeholders",
+    "plan_generation",
     "prompt_hash",
     "render_preview",
     "render_template",
+    "run_instrument",
     "save_agent_config",
     "save_template",
     "test_connection",

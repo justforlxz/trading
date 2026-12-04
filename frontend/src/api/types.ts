@@ -124,6 +124,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent-decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Agent Decisions
+         * @description 受理一批逐根决策生成，返回 202 与任务视图。
+         *
+         *     ## 一律进后台
+         *
+         *     实测单次调用 5.19 秒：500 根排在请求线程里就是 40 分钟，HTTP 必然先超时。因此这里
+         *     只做前置校验、读一次 K 线切片并建任务，执行在队列线程里，进度用
+         *     `GET /api/agent-decisions/{batch_id}` 查。
+         *
+         *     ## 超上限提前拒绝
+         *
+         *     单批次根数上限默认 500（可在设置页调大）。按区间与周期算出的应有根数超限时返回 400
+         *     并说清上限；不许先把任务建起来、跑到一半才失败。
+         */
+        post: operations["post_agent_decisions_api_agent_decisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-decisions/{batch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Decisions
+         * @description 查一个批次的进度；任务历史只在内存里，进程重启后查不到（重新提交即续跑）。
+         */
+        get: operations["get_agent_decisions_api_agent_decisions__batch_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent-templates": {
         parameters: {
             query?: never;
@@ -1938,6 +1989,7 @@ export interface components {
          * @example {
          *       "api_key_configured": false,
          *       "base_url": "",
+         *       "batch_bar_limit": 500,
          *       "max_concurrency": 8,
          *       "max_retries": 2,
          *       "model": "",
@@ -1950,6 +2002,8 @@ export interface components {
             api_key_configured: boolean;
             /** Base Url */
             base_url: string;
+            /** Batch Bar Limit */
+            batch_bar_limit: number;
             /** Max Concurrency */
             max_concurrency: number;
             /** Max Retries */
@@ -1997,6 +2051,8 @@ export interface components {
         AgentConfigUpdate: {
             /** Base Url */
             base_url?: string | null;
+            /** Batch Bar Limit */
+            batch_bar_limit?: number | null;
             /** Max Concurrency */
             max_concurrency?: number | null;
             /** Max Retries */
@@ -2007,6 +2063,172 @@ export interface components {
             retry_backoff_seconds?: number | null;
             /** Timeout Seconds */
             timeout_seconds?: number | null;
+        };
+        /**
+         * AgentDecisionGenerateRequest
+         * @description 提交一批逐根决策生成；同一 ``run_key`` 重提即从断点续跑。
+         *
+         *     ``run_key`` 省略时每次生成一个新批次标识：重新跑同一份行情会命中 ``prompt_hash``
+         *     缓存（模型调用 0 次、结论一致），但落库行属于新批次。要给中断的任务续跑就显式传
+         *     同一个 ``run_key``——已生成的行按唯一键跳过。
+         * @example {
+         *       "bar": "1d",
+         *       "end_date": "2026-10-30",
+         *       "equity": "10000",
+         *       "inst_ids": [
+         *         "BTC-USDT-SWAP"
+         *       ],
+         *       "run_key": "exp-2026-10",
+         *       "start_date": "2026-09-01",
+         *       "template_id": "t1"
+         *     }
+         */
+        AgentDecisionGenerateRequest: {
+            /**
+             * Bar
+             * @default 1d
+             * @enum {string}
+             */
+            bar: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Equity
+             * @default 10000
+             */
+            equity: string;
+            /** Inst Ids */
+            inst_ids: string[];
+            /** Run Key */
+            run_key?: string | null;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * Template Id
+             * @default t1
+             */
+            template_id: string;
+        };
+        /**
+         * AgentDecisionItem
+         * @description 一个标的在当前批次里的进度。
+         */
+        AgentDecisionItem: {
+            /** Cached Bars */
+            cached_bars: number;
+            /** Failed Bars */
+            failed_bars: number;
+            /** Generated Bars */
+            generated_bars: number;
+            /** Inst Id */
+            inst_id: string;
+            /** Missing Bars */
+            missing_bars: number;
+            /** Model Calls */
+            model_calls: number;
+            /** Run Key */
+            run_key: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** Total Bars */
+            total_bars: number;
+        };
+        /**
+         * AgentDecisionProgress
+         * @description 一次生成批次的进度与结果统计；``missing_bars`` 不许被省略成 0 去装完整。
+         * @example {
+         *       "bar": "1d",
+         *       "batch_id": "agj_1a2b3c4d5e6f7a8b9c0d1e2f",
+         *       "cached_bars": 0,
+         *       "created_at": "2026-12-04T08:00:00Z",
+         *       "end_date": "2026-10-30",
+         *       "failed_bars": 0,
+         *       "finished_at": "2026-12-04T08:05:12Z",
+         *       "generated_bars": 60,
+         *       "items": [
+         *         {
+         *           "cached_bars": 0,
+         *           "failed_bars": 0,
+         *           "generated_bars": 60,
+         *           "inst_id": "BTC-USDT-SWAP",
+         *           "missing_bars": 0,
+         *           "model_calls": 60,
+         *           "run_key": "exp-2026-10:BTC-USDT-SWAP",
+         *           "status": "succeeded",
+         *           "total_bars": 60
+         *         }
+         *       ],
+         *       "missing_bars": 0,
+         *       "model": "group/flash",
+         *       "model_calls": 60,
+         *       "run_key": "exp-2026-10",
+         *       "start_date": "2026-09-01",
+         *       "status": "succeeded",
+         *       "template_id": "t1",
+         *       "template_version": 1,
+         *       "total_bars": 60
+         *     }
+         */
+        AgentDecisionProgress: {
+            /**
+             * Bar
+             * @enum {string}
+             */
+            bar: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+            /** Batch Id */
+            batch_id: string;
+            /** Cached Bars */
+            cached_bars: number;
+            /** Created At */
+            created_at: string;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Error */
+            error?: string | null;
+            /** Failed Bars */
+            failed_bars: number;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Generated Bars */
+            generated_bars: number;
+            /** Items */
+            items: components["schemas"]["AgentDecisionItem"][];
+            /** Missing Bars */
+            missing_bars: number;
+            /** Model */
+            model: string;
+            /** Model Calls */
+            model_calls: number;
+            /** Run Key */
+            run_key: string;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** Template Id */
+            template_id: string;
+            /** Template Version */
+            template_version: number;
+            /** Total Bars */
+            total_bars: number;
         };
         /**
          * AgentPositionPreview
@@ -9773,6 +9995,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentConfigTestResponse"];
+                };
+            };
+        };
+    };
+    post_agent_decisions_api_agent_decisions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentDecisionGenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDecisionProgress"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_decisions_api_agent_decisions__batch_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDecisionProgress"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

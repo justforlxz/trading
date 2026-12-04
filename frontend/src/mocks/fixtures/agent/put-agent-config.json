@@ -1,6 +1,7 @@
 {
   "api_key_configured": false,
   "base_url": "",
+  "batch_bar_limit": 500,
   "max_concurrency": 8,
   "max_retries": 2,
   "model": "",

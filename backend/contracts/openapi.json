@@ -614,6 +614,7 @@
           {
             "api_key_configured": false,
             "base_url": "",
+            "batch_bar_limit": 500,
             "max_concurrency": 8,
             "max_retries": 2,
             "model": "",
@@ -629,6 +630,10 @@
           "base_url": {
             "title": "Base Url",
             "type": "string"
+          },
+          "batch_bar_limit": {
+            "title": "Batch Bar Limit",
+            "type": "integer"
           },
           "max_concurrency": {
             "title": "Max Concurrency",
@@ -658,6 +663,7 @@
           "timeout_seconds",
           "max_retries",
           "retry_backoff_seconds",
+          "batch_bar_limit",
           "api_key_configured"
         ],
         "title": "AgentConfigResponse",
@@ -733,6 +739,19 @@
             ],
             "title": "Base Url"
           },
+          "batch_bar_limit": {
+            "anyOf": [
+              {
+                "maximum": 5000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Bar Limit"
+          },
           "max_concurrency": {
             "anyOf": [
               {
@@ -799,6 +818,319 @@
           }
         },
         "title": "AgentConfigUpdate",
+        "type": "object"
+      },
+      "AgentDecisionGenerateRequest": {
+        "additionalProperties": false,
+        "description": "提交一批逐根决策生成；同一 ``run_key`` 重提即从断点续跑。\n\n``run_key`` 省略时每次生成一个新批次标识：重新跑同一份行情会命中 ``prompt_hash``\n缓存（模型调用 0 次、结论一致），但落库行属于新批次。要给中断的任务续跑就显式传\n同一个 ``run_key``——已生成的行按唯一键跳过。",
+        "examples": [
+          {
+            "bar": "1d",
+            "end_date": "2026-10-30",
+            "equity": "10000",
+            "inst_ids": [
+              "BTC-USDT-SWAP"
+            ],
+            "run_key": "exp-2026-10",
+            "start_date": "2026-09-01",
+            "template_id": "t1"
+          }
+        ],
+        "properties": {
+          "bar": {
+            "default": "1d",
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "4h",
+              "1d"
+            ],
+            "title": "Bar",
+            "type": "string"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "equity": {
+            "default": "10000",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,12})?$",
+            "title": "Equity",
+            "type": "string"
+          },
+          "inst_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Inst Ids",
+            "type": "array"
+          },
+          "run_key": {
+            "anyOf": [
+              {
+                "maxLength": 96,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Key"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "template_id": {
+            "default": "t1",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Template Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "inst_ids",
+          "start_date",
+          "end_date"
+        ],
+        "title": "AgentDecisionGenerateRequest",
+        "type": "object"
+      },
+      "AgentDecisionItem": {
+        "description": "一个标的在当前批次里的进度。",
+        "properties": {
+          "cached_bars": {
+            "title": "Cached Bars",
+            "type": "integer"
+          },
+          "failed_bars": {
+            "title": "Failed Bars",
+            "type": "integer"
+          },
+          "generated_bars": {
+            "title": "Generated Bars",
+            "type": "integer"
+          },
+          "inst_id": {
+            "title": "Inst Id",
+            "type": "string"
+          },
+          "missing_bars": {
+            "title": "Missing Bars",
+            "type": "integer"
+          },
+          "model_calls": {
+            "title": "Model Calls",
+            "type": "integer"
+          },
+          "run_key": {
+            "title": "Run Key",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total_bars": {
+            "title": "Total Bars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inst_id",
+          "run_key",
+          "total_bars",
+          "status",
+          "generated_bars",
+          "failed_bars",
+          "missing_bars",
+          "model_calls",
+          "cached_bars"
+        ],
+        "title": "AgentDecisionItem",
+        "type": "object"
+      },
+      "AgentDecisionProgress": {
+        "description": "一次生成批次的进度与结果统计；``missing_bars`` 不许被省略成 0 去装完整。",
+        "examples": [
+          {
+            "bar": "1d",
+            "batch_id": "agj_1a2b3c4d5e6f7a8b9c0d1e2f",
+            "cached_bars": 0,
+            "created_at": "2026-12-04T08:00:00Z",
+            "end_date": "2026-10-30",
+            "failed_bars": 0,
+            "finished_at": "2026-12-04T08:05:12Z",
+            "generated_bars": 60,
+            "items": [
+              {
+                "cached_bars": 0,
+                "failed_bars": 0,
+                "generated_bars": 60,
+                "inst_id": "BTC-USDT-SWAP",
+                "missing_bars": 0,
+                "model_calls": 60,
+                "run_key": "exp-2026-10:BTC-USDT-SWAP",
+                "status": "succeeded",
+                "total_bars": 60
+              }
+            ],
+            "missing_bars": 0,
+            "model": "group/flash",
+            "model_calls": 60,
+            "run_key": "exp-2026-10",
+            "start_date": "2026-09-01",
+            "status": "succeeded",
+            "template_id": "t1",
+            "template_version": 1,
+            "total_bars": 60
+          }
+        ],
+        "properties": {
+          "bar": {
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "4h",
+              "1d"
+            ],
+            "title": "Bar",
+            "type": "string"
+          },
+          "batch_id": {
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "cached_bars": {
+            "title": "Cached Bars",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "failed_bars": {
+            "title": "Failed Bars",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "generated_bars": {
+            "title": "Generated Bars",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDecisionItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "missing_bars": {
+            "title": "Missing Bars",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "model_calls": {
+            "title": "Model Calls",
+            "type": "integer"
+          },
+          "run_key": {
+            "title": "Run Key",
+            "type": "string"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "template_id": {
+            "title": "Template Id",
+            "type": "string"
+          },
+          "template_version": {
+            "title": "Template Version",
+            "type": "integer"
+          },
+          "total_bars": {
+            "title": "Total Bars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "batch_id",
+          "run_key",
+          "status",
+          "bar",
+          "start_date",
+          "end_date",
+          "template_id",
+          "template_version",
+          "model",
+          "total_bars",
+          "generated_bars",
+          "failed_bars",
+          "missing_bars",
+          "model_calls",
+          "cached_bars",
+          "items",
+          "created_at"
+        ],
+        "title": "AgentDecisionProgress",
         "type": "object"
       },
       "AgentPositionPreview": {
@@ -17598,6 +17930,91 @@
           }
         },
         "summary": "Post Agent Config Test",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent-decisions": {
+      "post": {
+        "description": "受理一批逐根决策生成，返回 202 与任务视图。\n\n## 一律进后台\n\n实测单次调用 5.19 秒：500 根排在请求线程里就是 40 分钟，HTTP 必然先超时。因此这里\n只做前置校验、读一次 K 线切片并建任务，执行在队列线程里，进度用\n`GET /api/agent-decisions/{batch_id}` 查。\n\n## 超上限提前拒绝\n\n单批次根数上限默认 500（可在设置页调大）。按区间与周期算出的应有根数超限时返回 400\n并说清上限；不许先把任务建起来、跑到一半才失败。",
+        "operationId": "post_agent_decisions_api_agent_decisions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentDecisionGenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDecisionProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Agent Decisions",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent-decisions/{batch_id}": {
+      "get": {
+        "description": "查一个批次的进度；任务历史只在内存里，进程重启后查不到（重新提交即续跑）。",
+        "operationId": "get_agent_decisions_api_agent_decisions__batch_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDecisionProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Decisions",
         "tags": [
           "agent"
         ]

@@ -41,7 +41,14 @@ class AgentChatError(UpstreamError):
     区分「凭据不对」与「上游暂时不通」时按本类型分派，HTTP 边界仍沿用上游故障的统一
     文案（502）。消息本身是可读原因（「认证失败」「上游返回 503，已尝试 3 次」等），
     且**永不含密钥**。
+
+    `kind` 给落库用：决策行要区分「超时」与其它失败（`response_status` 的 `timeout` /
+    `failed` 两个取值），从消息文本里猜类型不可靠，因此在抛出点就标好。
     """
+
+    def __init__(self, message: str, *, kind: str = "failed") -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 class OpenAiCompatibleProvider:
@@ -142,7 +149,7 @@ class OpenAiCompatibleProvider:
             ) as client:
                 return client.post(url, json=dict(body), headers=dict(headers))
         except httpx.TimeoutException:
-            raise AgentChatError(f"请求超时（{timeout:g} 秒）") from None
+            raise AgentChatError(f"请求超时（{timeout:g} 秒）", kind="timeout") from None
         except httpx.HTTPError as exc:
             # 不把异常原文直接抛给用户：它带着接口地址，读的人据此做不了任何事。
             raise AgentChatError(self._redact(f"网络错误：{type(exc).__name__}")) from None

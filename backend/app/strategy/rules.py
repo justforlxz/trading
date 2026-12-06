@@ -24,6 +24,7 @@ __all__ = [
     "TIMEFRAMES",
     "canonical_json",
     "normalize_rule",
+    "side_allowed",
     "validate_position_sizing",
 ]
 
@@ -32,6 +33,16 @@ DIRECTIONS = ("long_only", "short_only", "long_short")
 
 #: 由 agent 决策驱动回测的策略类别：条件规则不参与计算，`rule_json` 留空即可。
 AGENT_CATEGORY = "agent"
+
+
+def side_allowed(direction: str, side: str) -> bool:
+    """这条腿的方向是否在版本声明之内：`long_short` 全允许，`*_only` 只允许同侧。
+
+    回测的两条信号路径（条件规则与 agent 决策）都调这里，方向判定因此只有一处实现。
+    """
+
+    return direction == "long_short" or side == direction.split("_")[0]
+
 
 _RULE_KEYS = frozenset({"timeframe", "direction", "entry", "exit", "position_sizing"})
 _SIZING_KEYS = frozenset({"type", "weight", "max_positions"})

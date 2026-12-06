@@ -89,7 +89,7 @@ from app.strategy.registry import (
     register_template,
 )
 from app.strategy.rule_targets import condition_targets
-from app.strategy.rules import AGENT_CATEGORY
+from app.strategy.rules import AGENT_CATEGORY, side_allowed
 from app.strategy.service import (
     InstanceRecord,
     create_instance,
@@ -195,6 +195,7 @@ __all__ = [
     "replace_version_instruments",
     "resolve_params",
     "save_replay",
+    "side_allowed",
     "signal_series",
     "summarize_user_strategies",
     "target_quantity",

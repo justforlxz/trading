@@ -23,6 +23,12 @@
 `app.agent.position.advance_position`），决策行上的 `weight` 只是模型对当前仓位的描述。
 落库数据也是这样：`hold` 行带权重与价位，说明它在维持仓位而不是在清仓。
 
+## 方向
+
+腿的方向由决策动作决定（`buy` → 多头、`sell` → 空头），策略版本声明的 `direction` 由
+调用方在 `_targets` 里过滤。方向与版本不符的决策只丢掉那条腿，它的价位也不进入
+`exits`：价位是按决策方向算的，套到反向持仓上会把止损当止盈用。
+
 ## 价位怎么沿用
 
 - `buy` / `sell` 给的是这条腿完整的价位：两项都留空即不设价位，也不再沿用旧的。
@@ -49,7 +55,7 @@ from app.agent import DecisionRecord, list_decisions
 from app.backtest.costs import decimal_text
 from app.backtest.simulation import LegExit
 from app.core import ValidationError
-from app.strategy import TargetLeg, TargetPortfolio
+from app.strategy import TargetLeg, TargetPortfolio, side_allowed
 
 __all__ = ["AgentRunInputs", "agent_run_inputs", "decisions_fingerprint"]
 
@@ -84,6 +90,7 @@ def agent_run_inputs(
     inst_id: str,
     product_key: str,
     bar: str,
+    direction: str,
     parameters: Mapping[str, Any],
     timeline: Sequence[datetime],
     weight_cap: Decimal,
@@ -93,6 +100,7 @@ def agent_run_inputs(
     `timeline` 是本次回测的已收盘 K 线时刻（严格递增）；决策只在这些时刻上成交，其余
     时点的行（例如落在非交易日）不参与。`weight_cap` 是请求给的权重上限，与参数里的
     权重上限取小——策略说最多能拿多少、用户说最多能拿多少，两者取更紧的那个。
+    `direction` 是策略版本声明的方向：与它不符的决策不更新价位，腿本身由 `_targets` 丢掉。
     """
 
     if not timeline:
@@ -117,7 +125,9 @@ def agent_run_inputs(
             f"标的 {inst_id} 在 {timeline[0].isoformat()} 到 {timeline[-1].isoformat()} "
             "没有可回放的 agent 决策"
         )
-    targets, exits = _plan(cases, product_key=product_key, cap=cap, timeline=timeline)
+    targets, exits = _plan(
+        cases, product_key=product_key, cap=cap, timeline=timeline, direction=direction
+    )
     return AgentRunInputs(
         targets=targets,
         exits=exits,
@@ -154,6 +164,7 @@ def _plan(
     *,
     product_key: str,
     cap: Decimal,
+    direction: str,
     timeline: Sequence[datetime],
 ) -> tuple[tuple[TargetPortfolio, ...], dict[datetime, Mapping[str, LegExit]]]:
     """逐根推进：目标组合按决策那根记，价位按下一根记，没有新决策的根沿用上一份。"""
@@ -186,7 +197,12 @@ def _plan(
                         ),
                     )
                 )
-                active = _levels(decision, product_key) if weight > ZERO else {}
+                if weight <= ZERO:
+                    active = {}
+                elif side_allowed(direction, _SIDES[decision.action]):
+                    # 方向不符的决策只丢掉腿（由 `_targets` 做），它的价位也不能借给
+                    # 仍然持有的同向腿——空头止损价在现价上方，会被当成多头止盈。
+                    active = _levels(decision, product_key)
             elif decision.target_price is not None or decision.stop_price is not None:
                 # hold 给了价位：仓位不动，把这条腿的止盈止损换成新的。
                 active = _levels(decision, product_key)

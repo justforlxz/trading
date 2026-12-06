@@ -121,6 +121,7 @@ from app.strategy import (
     get_user_strategy,
     get_version_by_id,
     resolve_params,
+    side_allowed,
 )
 
 __all__ = ["backtest_router"]
@@ -250,11 +251,17 @@ def _create_backtest(payload: BacktestRequest) -> BacktestBatchResponse:
                 inst_id=instrument.symbol,
                 product_key=instrument.product_key,
                 bar=payload.bar,
+                direction=version.direction,
                 parameters=version.parameters,
                 timeline=[candle.open_time for candle in bars],
                 weight_cap=weight_cap,
             )
-            targets = inputs.targets
+            # 方向是策略版本已声明的约束：与条件规则路径共用同一处判定，只丢掉方向与
+            # 版本不符的腿。过滤后该根没有腿时给空组合，表示该时点不持仓；这些决策的
+            # 止盈止损价位也由 `agent_run_inputs` 按同一判定拦下。
+            targets = _targets(
+                inputs.targets, instrument, timeline, weight_cap, direction=version.direction
+            )
             exiting = inputs.exits
             missing_bars = inputs.missing_bars
             decision_fingerprint = inputs.fingerprint
@@ -1115,7 +1122,8 @@ def _targets(
     """把完整目标组合序列收窄成本次运行只含一条腿的序列。
 
     只保留当前标的的腿，并按 `weight_cap` 压住权重；该时刻没有这条腿时给出空组合
-    （空组合是「该时点不持仓」，与「该时点没有信号」在回测里是同一件事）。
+    （空组合是「该时点不持仓」，与「该时点没有信号」在回测里是同一件事）。条件规则与
+    agent 决策两条信号路径都走这里，版本方向的判定因此只有一处实现。
     """
 
     rounds: list[TargetPortfolio] = []
@@ -1130,8 +1138,7 @@ def _targets(
                 reason=leg.reason,
             )
             for leg in target.legs
-            if leg.product_key == instrument.product_key
-            and (direction == "long_short" or leg.side == direction.split("_")[0])
+            if leg.product_key == instrument.product_key and side_allowed(direction, leg.side)
         )
         rounds.append(TargetPortfolio(as_of=target.as_of, legs=legs))
     return tuple(rounds)

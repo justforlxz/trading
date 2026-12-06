@@ -89,11 +89,13 @@ def inputs(
     parameters: dict[str, object] | None = None,
     weight_cap: str = "1",
     count: int = BARS,
+    direction: str = "long_short",
 ):
     return agent_run_inputs(
         inst_id=INST_ID,
         product_key="BTC",
         bar="1d",
+        direction=direction,
         parameters={"run_key": "batch-1"} if parameters is None else parameters,
         timeline=timeline(count),
         weight_cap=Decimal(weight_cap),
@@ -302,3 +304,23 @@ def test_no_decisions_in_the_window_is_an_error(instrument: None) -> None:
 
     with pytest.raises(ValidationError, match="没有可回放的 agent 决策"):
         inputs(parameters={"run_key": "batch-9"})
+
+
+def test_an_opposite_decision_does_not_replace_the_exit_levels(instrument: None) -> None:
+    """方向不符的决策只丢掉腿，它按自己方向算的价位不能套到同向持仓上。
+
+    空头的止损价在现价上方、止盈价在下方；借给多头就是「止损当止盈、止盈当止损」。
+    """
+
+    put(0, action="buy", weight="0.3", stop_price="80", target_price="120")
+    put(1, action="sell", weight="0.3", stop_price="110", target_price="90")
+
+    allowed = inputs(direction="long_short")
+    filtered = inputs(direction="long_only")
+
+    # 卖决策在第三根生效：long_short 下这条空头腿的价位随之生效。
+    assert allowed.exits[timeline()[2]]["BTC"].stop_loss == Decimal("110")
+    assert allowed.exits[timeline()[2]]["BTC"].take_profit == Decimal("90")
+    # long_only 下这条腿会被 `_targets` 丢掉，仍持有的是买决策那条多头，价位保持不动。
+    assert filtered.exits[timeline()[2]]["BTC"].stop_loss == Decimal("80")
+    assert filtered.exits[timeline()[2]]["BTC"].take_profit == Decimal("120")

@@ -100,7 +100,7 @@ def put_decisions(run_key: str, rows: Sequence[dict[str, object]]) -> None:
         )
 
 
-def agent_version(*, run_key: str, max_weight: str = "1") -> str:
+def agent_version(*, run_key: str, max_weight: str = "1", direction: str = "long_short") -> str:
     """建一个 agent 类别的策略版本：`rule_json` 留空，参数记住批次与权重上限。"""
 
     record = create_strategy(
@@ -108,7 +108,7 @@ def agent_version(*, run_key: str, max_weight: str = "1") -> str:
         category="agent",
         description=None,
         timeframe="1d",
-        direction="long_short",
+        direction=direction,
         rule_json={},
         parameters={"model": "group/flash", "run_key": run_key, "max_weight": max_weight},
         instrument_ids=[INST_ID],
@@ -334,3 +334,112 @@ def test_an_agent_strategy_with_a_condition_rule_is_refused(market: None) -> Non
             position_sizing=None,
             change_note="非法组合",
         )
+
+
+def trades_by_side(client: TestClient, run_id: str) -> dict[str, int]:
+    """按持仓方向统计成交笔数；每个方向直接读接口的 `total`，不受分页上限影响。"""
+
+    counts: dict[str, int] = {}
+    for side in ("long", "short"):
+        response = client.get(
+            f"/api/backtests/{run_id}/trades",
+            params={"view": "trade", "side": side, "limit": 1},
+        )
+        assert response.status_code == 200, response.text
+        counts[side] = int(response.json()["total"])
+    return counts
+
+
+def entries(client: TestClient, run_id: str, side: str) -> set[str]:
+    """某个方向的开仓时刻集合。
+
+    真实数据上多头成交行数会随权益路径变化（反向成交的分笔尾差），开仓次数不会；断言
+    开仓次数才不会给出比真实行为更强的保证。用例数据小于一页，超过时直接报错而不是
+    静默少算。
+    """
+
+    response = client.get(
+        f"/api/backtests/{run_id}/trades", params={"view": "trade", "side": side, "limit": 200}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert int(body["total"]) <= 200, "用例成交数超过一页，需要改成翻页统计"
+    return {str(trade["entry_time"]) for trade in body["items"]}
+
+
+#: 多空交替的一批决策：`long_short` 下会跑出平掉的多单与空单，两种方向都有成交。
+SIDES_DECISIONS: tuple[dict[str, object], ...] = (
+    {"action": "hold"},
+    {"action": "buy", "weight": "0.5"},
+    {"action": "sell", "weight": "0.5"},
+    {"action": "buy", "weight": "0.5"},
+    {"action": "sell", "weight": "0.5"},
+    {"action": "hold"},
+)
+
+
+def test_long_only_drops_short_legs_without_touching_long_ones(
+    client: TestClient, market: None
+) -> None:
+    """`long_only` 只留多头腿：空单归零，多头开仓次数与 `long_short` 相同。"""
+
+    put_decisions("agent-sides", SIDES_DECISIONS)
+    both_run = run_agent(client, agent_version(run_key="agent-sides", direction="long_short"))
+    only_run = run_agent(client, agent_version(run_key="agent-sides", direction="long_only"))
+
+    both = trades_by_side(client, str(both_run["run_id"]))
+    only = trades_by_side(client, str(only_run["run_id"]))
+    both_run_id = str(both_run["run_id"])
+    only_run_id = str(only_run["run_id"])
+
+    assert both["long"] > 0
+    assert both["short"] > 0
+    assert only["short"] == 0
+    assert entries(client, only_run_id, "long") == entries(client, both_run_id, "long")
+
+
+def test_short_only_drops_long_legs_without_touching_short_ones(
+    client: TestClient, market: None
+) -> None:
+    """`short_only` 只留空头腿：多单归零，空头开仓次数与 `long_short` 相同。"""
+
+    put_decisions("agent-sides-short", SIDES_DECISIONS)
+    both_run = run_agent(client, agent_version(run_key="agent-sides-short", direction="long_short"))
+    only_run = run_agent(client, agent_version(run_key="agent-sides-short", direction="short_only"))
+
+    both = trades_by_side(client, str(both_run["run_id"]))
+    only = trades_by_side(client, str(only_run["run_id"]))
+    both_run_id = str(both_run["run_id"])
+    only_run_id = str(only_run["run_id"])
+
+    assert both["long"] > 0
+    assert both["short"] > 0
+    assert only["long"] == 0
+    assert entries(client, only_run_id, "short") == entries(client, both_run_id, "short")
+
+
+def test_an_opposite_decision_does_not_lend_its_exit_levels_to_the_held_leg(
+    client: TestClient, market: None
+) -> None:
+    """`long_only` 下空头决策的止盈止损不能套到多头腿上。
+
+    卖决策给的是空头的止盈价（在入场价下方）：多头持有到卖决策生效那一根时，若把这条
+    价位当止盈用，就会在 103 成交，而正确行为是按目标组合在开盘价 104 平掉。
+    """
+
+    put_decisions(
+        "agent-levels",
+        [
+            {"action": "hold"},
+            {"action": "buy", "weight": "0.5"},
+            {"action": "hold"},
+            {"action": "sell", "weight": "0.5", "target_price": "103"},
+            {"action": "hold"},
+            {"action": "hold"},
+        ],
+    )
+    summary = run_agent(client, agent_version(run_key="agent-levels", direction="long_only"))
+    trade = detail(client, str(summary["run_id"]))["trades"][0]
+
+    assert trade["reason"] != "take_profit"
+    assert trade["exit_price"] == "104"  # 卖决策下一根的开盘价
